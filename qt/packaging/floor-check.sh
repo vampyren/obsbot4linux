@@ -73,7 +73,9 @@ fi
 APPDIR=$(realpath -e -- "$APPDIR") || die "cannot resolve $APPDIR"
 [ -f "$APPDIR/$EXE_REL" ] || die "$EXE_REL not found in $TARGET"
 
-# sandbox [ENV=VALUE...] -- COMMAND...: run COMMAND inside the floor, with the
+# sandbox [ENV=VALUE...] -- COMMAND...: run COMMAND inside the floor, starting
+# in a new empty directory (so a library named by a relative path never
+# resolves, wherever the check was started from), with the
 # floor's own timeout (SANDBOX_LIMIT seconds, default 120; status 124 or 137
 # when reached). The ENV settings reach COMMAND only, through env: on timeout
 # itself, LD_PRELOAD or LD_TRACE_LOADED_OBJECTS would act on timeout instead.
@@ -84,13 +86,11 @@ sandbox() {
     shift
     bwrap --unshare-all --die-with-parent --new-session --clearenv \
         --ro-bind "$FLOOR" / --dev /dev --proc /proc --tmpfs /tmp \
-        --ro-bind "$APPDIR" /mnt --bind "$WORK/out" /srv --chdir /srv/cwd \
+        --ro-bind "$APPDIR" /mnt --bind "$WORK/out" /srv --dir /tmp/cwd --chdir /tmp/cwd \
         --setenv PATH /usr/sbin:/usr/bin:/sbin:/bin --setenv LANG C.UTF-8 \
         "${SANDBOX_EXTRA[@]}" timeout -k 10 "$SANDBOX_LIMIT" env "${envs[@]}" "$@"
 }
-# Every command starts in an empty directory: a library named by a relative
-# path then never resolves, whatever directory the check was started from.
-mkdir -p "$WORK/out/cwd"
+mkdir -p "$WORK/out"
 SANDBOX_EXTRA=()
 
 # --- 1. the floor is the oldest supported system ------------------------------
@@ -119,7 +119,17 @@ while IFS= read -r -d '' f; do
     esac
 done < "$LIST"
 [ "${role[$EXE_REL]:-}" = exe ] || die "$EXE_REL is not an ELF executable"
-[ $problems -eq 0 ] || fail "files the loader check cannot cover (above)"
+# A library named by a path (anything with a '/', e.g. "lib/x/libm.so.6" or
+# "../../lib/libm.so.6") resolves against the working directory, so it works
+# only when started from one place. Refused for every bundled file, before
+# any run: whatever a run's working directory happens to resolve.
+for rel in "${!role[@]}"; do
+    needed=$(elf_needed "$APPDIR/$rel") || die "cannot read the library list of $rel"
+    while IFS= read -r n; do
+        case $n in */*) echo "  $rel: needs a library by a path, which depends on the working directory: $n" >&2; problems=1 ;; esac
+    done <<< "$needed"
+done
+[ $problems -eq 0 ] || fail "bundled files the loader check refuses (above)"
 
 declare -A covered=()       # AppDir-relative path -> 1, for every bundled file a run loaded
 # cover NAME PATHS_FILE: record the bundled files in PATHS_FILE as covered;
@@ -218,9 +228,13 @@ mkdir -p /tmp/home /tmp/run && chmod 700 /tmp/run
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run DISPLAY=:99
 Xvfb :99 -screen 0 1600x1100x24 -nolisten tcp > /srv/xvfb.log 2>&1 &
 XV=$!
-# Ready when it answers, not when its socket appears (that comes first).
-i=0; while ! xwininfo -root > /dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
-xwininfo -root > /dev/null 2>&1 || echo no > /srv/xvfb-not-ready
+# Ready when it answers, not when its socket appears (that comes first). Each
+# attempt is bounded too: a display can accept a connection and never reply.
+ready() { timeout -k 1 2 xwininfo -root > /dev/null 2>&1; }
+i=0; while ! ready && [ $i -lt 20 ]; do sleep 0.25; i=$((i+1)); done
+if ! ready; then
+    echo no > /srv/xvfb-not-ready; kill $XV 2>/dev/null; exit 0
+fi
 QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
 # Running, not exited and not a zombie waiting to be reaped.
@@ -276,7 +290,7 @@ case $st in
 esac
 O="$WORK/out"
 if [ -e "$O/xvfb-not-ready" ]; then
-    echo "  the virtual display (Xvfb) did not start within 10 s; its output:" >&2
+    echo "  the virtual display (Xvfb) did not answer; its output:" >&2
     tail -n 10 "$O/xvfb.log" 2>/dev/null | sed 's/^/    /' >&2
     die "the launch test could not start its virtual display"
 fi

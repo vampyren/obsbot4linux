@@ -88,8 +88,8 @@ file and fails if any step fails:
    the file — whatever its cause: a newer GLib function, a newer PulseAudio
    symbol version, a prebuilt component built elsewhere, or a plugin built
    against a different copy of a library the app loads at startup, or a library
-   named by a relative path (it would resolve only from one working
-   directory). (Each plugin
+   named by a path rather than a name (`lib/…`, `../…`: it would resolve only
+   from one working directory; refused for every bundled file before any run). (Each plugin
    is opened on its own: a clash between two plugins that bring different
    copies of one library is not covered.) Every bundled
    library must be loaded by one of those runs; a library nothing loads (today

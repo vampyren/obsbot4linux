@@ -66,13 +66,14 @@ int __libc_start_main(void *main_fn, int argc, char **argv, void *init, void *fi
      * check then fails ("did not finish"), never passes. */
     char self[4096], want[4096];
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
-    int is_app = !too_long && *exe && n > 0 && realpath(exe, want) &&
+    int is_app = *exe && n > 0 && realpath(exe, want) &&
                  (self[n] = 0, strcmp(self, want) == 0);
     if (!is_app) {
         start_fn real = (start_fn)dlsym(RTLD_NEXT, "__libc_start_main");
         if (!real) setup_error("cannot find the real __libc_start_main");
         return real(main_fn, argc, argv, init, fini, rtld_fini, stack_end);
     }
+    if (too_long) setup_error("a FLOOR_PLUGIN or FLOOR_OUT path is too long");
     if (!have) setup_error("FLOOR_PLUGIN, FLOOR_OUT and FLOOR_EXE must all be set");
     int fd = open(outp, O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0) setup_error("cannot create the result file FLOOR_OUT (exists already, or not writable)");

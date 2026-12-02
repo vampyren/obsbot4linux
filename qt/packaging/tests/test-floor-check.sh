@@ -269,11 +269,12 @@ base_appdir probe
 PR="$T/probe-srv"; mkdir -p "$PR"
 cc_ -shared -fPIC -O2 -o "$PR/late.so" "$(dirname -- "$CHECK")/floor/late-load.c"
 # in_floor CMD...: run CMD in the floor with the probe's settings; sets rc, out.
+# PROBE_ENV: the probe's settings (a test may drop one).
+PROBE_ENV=(LD_PRELOAD=/srv/late.so FLOOR_PLUGIN=/mnt/usr/plugins/ok/libqok.so FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux)
 in_floor() {
     out=$(bwrap --unshare-all --die-with-parent --clearenv --ro-bind "$FLOOR" / --dev /dev --proc /proc \
         --tmpfs /tmp --ro-bind "$A" /mnt --bind "$PR" /srv --chdir /srv --setenv PATH /usr/bin:/bin \
-        timeout -k 5 60 env LD_PRELOAD=/srv/late.so FLOOR_PLUGIN=/mnt/usr/plugins/ok/libqok.so \
-        FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux "$@" 2>&1); rc=$?
+        timeout -k 5 60 env "${PROBE_ENV[@]}" "$@" 2>&1); rc=$?
 }
 rm -f "$PR/result"; in_floor /bin/echo helper-ran
 [ $rc -eq 0 ] && [ "$out" = helper-ran ] && [ ! -e "$PR/result" ] &&
@@ -281,12 +282,22 @@ rm -f "$PR/result"; in_floor /bin/echo helper-ran
 echo stale > "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
 [ $rc -eq 2 ] && [[ $out == *"cannot create the result file"* ]] && [ "$(cat "$PR/result")" = stale ] &&
     ok "the probe refuses to overwrite an existing result (second writer)" || bad "probe second writer" "rc=$rc out=$out"
+PROBE_ENV=(LD_PRELOAD=/srv/late.so FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux)  # no FLOOR_PLUGIN
+rm -f "$PR/result"; in_floor /bin/echo helper-ran
+[ $rc -eq 0 ] && [ "$out" = helper-ran ] && [ ! -e "$PR/result" ] &&
+    ok "with incomplete settings, a program other than the app still runs normally" || bad "probe helper, incomplete" "rc=$rc out=$out"
+rm -f "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
+[ $rc -eq 2 ] && [[ $out == *"must all be set"* ]] && [ ! -e "$PR/result" ] &&
+    ok "with incomplete settings, the app stops with a setup error" || bad "probe app, incomplete" "rc=$rc out=$out"
+PROBE_ENV=(LD_PRELOAD=/srv/late.so FLOOR_PLUGIN=/mnt/usr/plugins/ok/libqok.so FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux)
 rm -f "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
 [ $rc -eq 0 ] && [ "$(tail -n 1 "$PR/result")" = OK ] && grep -qx 'LOADED /mnt/usr/plugins/ok/libqok.so' "$PR/result" &&
     ok "the probe opens the plugin in the app and writes its result" || bad "probe in the app" "rc=$rc out=$out"
 
 # A plugin that needs a library by a relative path ("lib/…/libm.so.6"): it
-# loads only when started from /, so it fails; the same library by name passes.
+# resolves against the working directory: refused for every bundled file
+# before any run. (A relative "LOADED" name from the probe is the unit
+# suite's case.) The same library by name passes.
 echo 'double sqrt(double); double qrel(double x) { return sqrt(x); }' > "$S/qrel.c"
 mkdir -p "$L/rel"
 cc_ -shared -fPIC -o "$L/rel/libm.so.6" -Wl,-soname,lib/x86_64-linux-gnu/libm.so.6 "$S/x.c"
@@ -297,8 +308,19 @@ cc_ -o "$A/usr/bin/obsbot4linux" "$S/main.c" -Wl,--no-as-needed -Wl,-rpath,'$ORI
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" "$L/rel/libm.so.6"
 readelf -d "$A/usr/plugins/ok/libqrel.so" | grep -qF '[lib/x86_64-linux-gnu/libm.so.6]' || { echo "error: relative-path fixture has no relative NEEDED"; exit 2; }
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so:"* ]] && [[ $out == *"lib/x86_64-linux-gnu/libm.so.6: cannot open shared object file"* ]] &&
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so: needs a library by a path"*"lib/x86_64-linux-gnu/libm.so.6"* ]] &&
     ok "a plugin needing a library by a relative path fails" || bad "relative path" "rc=$rc $out"
+# The same need written as "../../lib/…": it resolves from the check's own
+# directory and the library is already loaded, so only the static refusal of
+# any path-named library catches it.
+base_appdir parentrel
+cc_ -o "$A/usr/bin/obsbot4linux" "$S/main.c" -Wl,--no-as-needed -Wl,-rpath,'$ORIGIN/../lib' "$A/usr/lib/libbase.so.1" -lm
+mkdir -p "$L/prel"
+cc_ -shared -fPIC -o "$L/prel/libm.so.6" -Wl,-soname,../../lib/x86_64-linux-gnu/libm.so.6 "$S/x.c"
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" "$L/prel/libm.so.6"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so: needs a library by a path"*"../../lib/x86_64-linux-gnu/libm.so.6"* ]] &&
+    ok "a plugin needing a library by a parent-relative path fails, named" || bad "parent-relative path" "rc=$rc $out"
 base_appdir relctl
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" -lm
 run --no-launch "$FLOOR" 2.39 "$A"
