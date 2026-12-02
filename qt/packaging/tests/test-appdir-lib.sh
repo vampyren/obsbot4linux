@@ -206,6 +206,51 @@ printf '\177ELF-truncated' > "$A/usr/lib/libbroken.so.1"
 if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-new" 2>&1); then bad "unreadable ELF must fail" "$out"
 else [[ $out == *"nm cannot read usr/lib/libbroken.so.1"* ]] && ok "an ELF nm cannot read fails the check" || bad "nm failure message" "$out"; fi
 rm -f "$A/usr/lib/libbroken.so.1"
+# The exports list is deduplicated (a soname symlink + its file), so a failure
+# names the library once; a failing check never also prints "OK".
+fresh_appdir hostsym-dup
+"$CC" -shared -fPIC -o "$A/usr/lib/libglib-2.0.so.0.8000.0" -Wl,-soname,libglib-2.0.so.0 "$H/glib.c" || exit 2
+ln -s libglib-2.0.so.0.8000.0 "$A/usr/lib/libglib-2.0.so.0"
+record_host_exports "$A" "$H/exports-dupcheck"
+[ "$(grep -c ' g_new$' "$H/exports-dupcheck")" -eq 1 ] && ok "a soname symlink + its file are recorded once" ||
+    bad "exports deduplicated" "$(cat "$H/exports-dupcheck")"
+A="$T/AppDir.hostsym"
+out=$(check_host_symbols "$A" "$H/exports" "$H/ref-old" 2>&1)
+[[ $out == *"needs g_new from libglib-2.0.so.0, which"* ]] && [[ $out != *"check OK"* ]] &&
+    ok "a failing check names the library once and prints no OK line" || bad "fail output" "$out"
+# Every symbol is fine (also exported by libgio, which the floor has), but the
+# needed libglib soname itself is missing from the floor: fail, and no OK line.
+{ awk '{ print; print "libgio-2.0.so.0", $2 }' "$H/exports"; } > "$H/exports-both"
+if out=$(check_host_symbols "$A" "$H/exports-both" "$H/ref-wrongso" 2>&1); then bad "needed soname absent from floor must fail" "$out"
+else [[ $out == *"needs host library libglib-2.0.so.0, which Test floor does not have"* ]] && [[ $out != *"check OK"* ]] &&
+    ok "a soname-level failure prints no OK line" || bad "soname fail output" "$out"; fi
+# A symbol two host libraries export passes when the floor has it under either;
+# libpulsecommon is matched across its version-carrying soname (17.0 vs 16.1).
+{ grep -v ' g_new$' "$H/exports"; echo 'libgio-2.0.so.0 g_new'; echo 'libglib-2.0.so.0 g_new'; } > "$H/exports-two"
+{ echo '# reference: Test floor'; printf 'libglib-2.0.so.0 %s\n' g_old g_shadowed; echo 'libgio-2.0.so.0 g_new'; } > "$H/ref-gio"
+out=$(check_host_symbols "$A" "$H/exports-two" "$H/ref-gio" 2>&1) && [[ $out == *"check OK: 3 symbols"* ]] &&
+    ok "a symbol exported by two host libraries passes when the floor has it under either" || bad "two-soname export" "$out"
+{ grep -v ' g_new$' "$H/exports"; echo 'libpulsecommon-17.0.so g_new'; } > "$H/exports-pc"
+{ echo '# reference: Test floor'; printf 'libglib-2.0.so.0 %s\n' g_old g_shadowed; echo 'libpulsecommon-16.1.so g_new'; } > "$H/ref-pc"
+out=$(check_host_symbols "$A" "$H/exports-pc" "$H/ref-pc" 2>&1) && [[ $out == *"check OK: 3 symbols"* ]] &&
+    ok "libpulsecommon matches across its versioned soname (17.0 build host, 16.1 floor)" || bad "pulsecommon version" "$out"
+# Nothing to scan is an error, not "OK: 0 symbols".
+mkdir -p "$T/AppDir.noelf/usr/share"; echo text > "$T/AppDir.noelf/usr/share/x"
+if out=$(check_host_symbols "$T/AppDir.noelf" "$H/exports" "$H/ref-new" 2>&1); then bad "no ELF files must fail" "$out"
+else [[ $out == *"no ELF files under"* ]] && ok "an AppDir with no ELF files fails" || bad "no-ELF message" "$out"; fi
+check_host_symbols "$T/AppDir.nonexistent" "$H/exports" "$H/ref-new" >/dev/null 2>&1 && bad "missing usr/ must fail" ||
+    ok "a missing AppDir/usr fails"
+echo '# reference: header only' > "$H/ref-header"
+check_host_symbols "$A" "$H/exports" "$H/ref-header" >/dev/null 2>&1 && bad "header-only reference must fail" ||
+    ok "a header-only reference list fails"
+# is_elf is silent on files it cannot read.
+: > "$T/unreadable"; chmod 000 "$T/unreadable"
+if [ "$(id -u)" -ne 0 ]; then
+    err=$( { is_elf "$T/unreadable"; is_elf "$T/does-not-exist"; } 2>&1 ); rc=$?
+    [ -z "$err" ] && ok "is_elf is silent (and false) on unreadable or missing files" || bad "is_elf noise" "$err"
+fi
+chmod 644 "$T/unreadable"
+
 # Needs host GLib but imports nothing from it: no vacuous pass.
 fresh_appdir hostsym-none
 "$CC" -shared -fPIC -o "$A/usr/lib/libglib-2.0.so.0" -Wl,-soname,libglib-2.0.so.0 "$H/glib.c" || exit 2
@@ -237,6 +282,8 @@ rm -f "$RL"/libgthread-2.0.so.0*
 if out=$("$MAKE_REF" "$RF" "Fake" 2>&1); then bad "make-reference must fail when a host library is missing" "$out"
 else [[ $out == *"no library matching libgthread-2.0.so*"* ]] && ok "make-reference fails when a host library is missing" ||
     bad "make-reference missing message" "$out"; fi
+stdout=$("$MAKE_REF" "$RF" "Fake" 2>/dev/null)
+[ -z "$stdout" ] && ok "a failed make-reference writes nothing (no header-only list)" || bad "failed make-reference output" "$stdout"
 
 # A failed SDK copy stops bundle_sdk (it runs inside $(...), where set -e does not).
 fresh_appdir copyfail
