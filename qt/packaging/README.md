@@ -3,7 +3,8 @@
 A self-contained **AppImage** so end users just download it, `chmod +x`, and run —
 no Qt install, no build. Bundles Qt 6, the QML runtime, the platform plugins
 (xcb + offscreen), and the OBSBOT SDK (`libdev.so`). Runs on any host with
-**glibc 2.39 or newer** (Ubuntu 24.04 / Mint 22 and later; any rolling distro).
+**glibc 2.39 or newer** with that generation's C++ runtime and GLib (Ubuntu 24.04 /
+Mint 22 and later; any rolling distro).
 
 > **Prebuilt artifact:** `dist/OBSBOT4Linux-x86_64.AppImage` (validated:
 > loads the full GUI headless with no errors; `--self-test` runs discovery +
@@ -54,13 +55,19 @@ what trip it, so these come from the user's system instead, like the GPU stack:
 Libraries only those pulled in are dropped too, once nothing else bundled needs
 them. These steps live in `appdir-lib.sh` (lists and reasons at the top).
 
+GLib does not version its symbols, so the glibc check cannot see a GLib function
+that is too new. The build therefore also checks every symbol the payload takes
+from those host libraries against the oldest supported host's copies —
+`host-abi/ubuntu-24.04.symbols` (GLib 2.80, PulseAudio 16.1), regenerated with
+`host-abi/make-reference.sh` — and fails, naming the file and symbol, otherwise.
+
 ### Startup pre-check (`AppRun`)
 `AppRun` is a small POSIX shell script. Before starting the app it checks,
 offline: the host glibc against the payload's real requirement (embedded at
 build time), and a loader dry-run (`ldd`) of the binary and — for a plain launch
 with no arguments, when the app will use xcb — the xcb platform plugin. Missing or too-old libraries produce a clear
-message with install commands (plus a desktop notification when there is no
-terminal) and exit 127. Anything it cannot determine (non-glibc host, no `ldd`)
+message with install commands (plus a desktop notification via `notify-send`,
+when it is installed and there is no terminal) and exit 127. Anything it cannot determine (non-glibc host, no `ldd`)
 falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.
 
 Tests: `ctest` runs `tests/test-glibc-ceiling.sh`, `tests/test-apprun.sh` and

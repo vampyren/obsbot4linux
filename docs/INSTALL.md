@@ -35,8 +35,9 @@ The `sdk/` folder is git-ignored, so it never gets committed or published.
 
 ## 2. Prebuilt AppImage (easiest)
 
-For 64-bit Linux with **glibc 2.39 or newer**: Arch/CachyOS and other rolling
-distros, Ubuntu 24.04+, Linux Mint 22+, Debian 13+, Fedora 40+.
+For 64-bit Linux with **glibc 2.39 or newer**, GCC 14's C++ runtime
+(`libstdc++`) and GLib 2.80 or newer — the baseline of Ubuntu 24.04: Arch/CachyOS
+and other rolling distros, Ubuntu 24.04+, Linux Mint 22+, Debian 13+, Fedora 40+.
 
 ```sh
 chmod +x OBSBOT4Linux-x86_64.AppImage
@@ -53,7 +54,7 @@ installed system-wide.
 
 If something it needs is missing or too old, it says so before starting, with
 the package to install; launched from a file manager, it also shows a desktop
-notification. (The X11/xcb libraries are checked this way for a plain launch
+notification if `notify-send` (libnotify) is installed. (The X11/xcb libraries are checked this way for a plain launch
 without arguments on the default xcb platform. With arguments, a missing xcb
 library shows up as Qt's generic "could not load the Qt platform plugin xcb"
 error instead; `QT_DEBUG_PLUGINS=1` names the missing library.) To skip that check: `OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage`.

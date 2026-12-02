@@ -137,6 +137,60 @@ so "$A/usr/plugins/x/libuser.so" libuser.so "$L/libsndfile.so.1"
 prune_orphans "$A" >/dev/null
 [ -e "$L/libsndfile.so.1" ] && [ -e "$L/libsndfile.so.1.0.37" ] && ok "a needed SONAME keeps all its files" || bad "needed SONAME kept" "$(ls "$L")"
 
+# Roots are found by ELF content, not by name or folder: a helper program in
+# usr/libexec (no .so name, not in usr/bin) keeps what it needs.
+fresh_appdir libexec
+L="$A/usr/lib"; mkdir -p "$A/usr/libexec"
+so "$L/libopus.so.0" libopus.so.0
+"$CC" -Wl,--no-as-needed -o "$A/usr/libexec/helper" "$T/main.c" "$L/libopus.so.0"
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c"
+printf 'libopus.so.0 is mentioned here but this is not an ELF\n' > "$A/usr/libexec/notes"
+prune_orphans "$A" >/dev/null
+[ -e "$L/libopus.so.0" ] && ok "a helper outside usr/bin with no .so name still keeps its libraries" ||
+    bad "libexec helper root" "$(ls "$L")"
+
+# --- host-library symbols (GLib does not version its symbols) ---------------------
+# Fake build-host GLib exporting an old and a new function; bundled "Qt" calls both,
+# references a third weakly, and gets a fourth from a bundled library.
+H="$T/hostsym"; mkdir -p "$H"
+cat > "$H/glib.c" <<'C'
+void g_old(void){} void g_new(void){} void g_weakly(void){} void g_shadowed(void){}
+C
+cat > "$H/qt.c" <<'C'
+void g_old(void); void g_new(void); void g_shadowed(void);
+extern void g_weakly(void) __attribute__((weak));
+void qt_entry(void){ g_old(); g_new(); g_shadowed(); if (g_weakly) g_weakly(); }
+C
+echo 'void g_shadowed(void){}' > "$H/shadow.c"
+fresh_appdir hostsym
+L="$A/usr/lib"
+"$CC" -shared -fPIC -o "$L/libglib-2.0.so.0" -Wl,-soname,libglib-2.0.so.0 "$H/glib.c" || exit 2
+"$CC" -shared -fPIC -o "$L/libshadow.so.1" -Wl,-soname,libshadow.so.1 "$H/shadow.c" || exit 2
+"$CC" -shared -fPIC -Wl,--no-as-needed -o "$L/libQt6Core.so.6" -Wl,-soname,libQt6Core.so.6 "$H/qt.c" \
+      "$L/libshadow.so.1" "$L/libglib-2.0.so.0" || exit 2
+"$CC" -Wl,--no-as-needed -Wl,-rpath-link,"$L" -o "$A/usr/bin/obsbot4linux" "$T/main.c" "$L/libQt6Core.so.6" || exit 2
+record_host_exports "$A" "$H/exports"
+grep -qx 'libglib-2.0.so.0 g_new' "$H/exports" && ok "build-host GLib exports recorded by soname" || bad "exports recorded" "$(cat "$H/exports")"
+remove_host_provided "$A" >/dev/null
+{ echo '# reference: Test floor (GLib 2.old)'; echo 'libglib-2.0.so.0 g_old'; } > "$H/ref-old"
+{ cat "$H/ref-old"; echo 'libglib-2.0.so.0 g_new'; } > "$H/ref-new"
+out=$(check_host_symbols "$A" "$H/exports" "$H/ref-new" 2>&1) &&
+    [[ $out == *"check OK: 2 symbols"* ]] &&
+    ok "payload whose GLib calls the floor provides passes (weak + bundled-defined not counted)" || bad "floor passes" "$out"
+if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-old" 2>&1); then bad "symbol newer than the floor must fail" "$out"
+else [[ $out == *"usr/lib/libQt6Core.so.6: needs g_new from libglib-2.0.so.0, which Test floor (GLib 2.old) does not provide"* ]] &&
+    [[ $out != *g_weakly* ]] && [[ $out != *g_shadowed* ]] &&
+    ok "a GLib symbol the floor lacks fails, naming file, symbol and library" || bad "newer symbol message" "$out"; fi
+: > "$H/empty"
+check_host_symbols "$A" "$H/empty" "$H/ref-new" >/dev/null 2>&1 && bad "no recorded exports must fail" ||
+    ok "missing recorded exports fail closed"
+grep -v libglib "$H/exports" > "$H/exports-other"; echo 'libgio-2.0.so.0 g_unrelated' >> "$H/exports-other"
+if out=$(check_host_symbols "$A" "$H/exports-other" "$H/ref-new" 2>&1); then bad "needed host lib without recorded exports must fail" "$out"
+else [[ $out == *"needs host library libglib-2.0.so.0, whose symbols were not recorded"* ]] &&
+    ok "a needed host library with no recorded exports fails closed" || bad "unrecorded host lib message" "$out"; fi
+check_host_symbols "$A" "$H/exports" "$H/nonexistent" >/dev/null 2>&1 && bad "missing reference must fail" ||
+    ok "missing reference list fails"
+
 # A failed SDK copy stops bundle_sdk (it runs inside $(...), where set -e does not).
 fresh_appdir copyfail
 mkdir -p "$T/sdk-locked"; so "$T/sdk-locked/libdev.so.1.0.3" libdev.so.1.0.3

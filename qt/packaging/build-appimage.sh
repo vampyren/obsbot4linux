@@ -169,8 +169,14 @@ rm -f "$APPDIR"/usr/lib/libxcb*.so*        "$APPDIR"/usr/lib/libX11*.so* \
 # GLib and the PulseAudio client come from the user's system (issue #15; the
 # reasons are in appdir-lib.sh), then whatever only they pulled in goes too.
 echo ">> using host GLib + PulseAudio client: removing the bundled copies"
+HOST_EXPORTS="$BUILD/host-provided.exports"
+record_host_exports "$APPDIR" "$HOST_EXPORTS"
 remove_host_provided "$APPDIR"
 prune_orphans "$APPDIR"
+# What the payload calls in those host libraries must exist in the oldest
+# supported host's copies (GLib 2.80 / PulseAudio 16.1, Ubuntu 24.04).
+check_host_symbols "$APPDIR" "$HOST_EXPORTS" "$HERE/host-abi/ubuntu-24.04.symbols" ||
+    { echo "error: bundled payload needs host-library symbols the oldest supported host lacks — build stopped" >&2; exit 1; }
 
 # Exactly one OBSBOT SDK library may ship, and it must be the one the binary links.
 assert_single_sdk "$APPDIR" "$SDK_SONAME"

@@ -23,6 +23,9 @@ ORPHAN_CANDIDATES=(
     'libmpg123.so*' 'libmp3lame.so*' 'libasyncns.so*' 'libapparmor.so*'
 )
 
+# is_elf FILE: true when FILE starts with the ELF magic (judged by content, not name).
+is_elf() { [ "$(head -c 4 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; }
+
 # elf_soname FILE: the file's DT_SONAME, or its file name when it has none.
 elf_soname() {
     local s
@@ -100,7 +103,8 @@ remove_host_provided() {
 elf_needed() { readelf -dW "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'; }
 
 # prune_orphans APPDIR: remove each ORPHAN_CANDIDATES library that nothing else
-# bundled reaches. Roots are every bundled ELF that is not a candidate; a
+# bundled reaches. Roots are every bundled ELF (any regular file under usr/ with
+# the ELF magic, wherever it lives) that is not a candidate; a
 # candidate stays only if a root needs it, directly or through other kept
 # candidates (chains: libpulsecommon -> libsndfile -> libFLAC -> libogg ...).
 # Candidates that only need each other are unreachable, so they go too.
@@ -124,10 +128,11 @@ prune_orphans() {
     local -A keep=()
     while IFS= read -r -d '' f; do
         [ -n "${is_cand[$f]:-}" ] && continue
+        is_elf "$f" || continue
         while IFS= read -r soname; do
             if [ -n "$soname" ] && [ -n "${files[$soname]:-}" ]; then keep[$soname]=1; fi
         done < <(elf_needed "$f")
-    done < <(find "$1/usr" -type f \( -name '*.so*' -o -path "$1/usr/bin/*" \) -print0)
+    done < <(find "$1/usr" -type f -print0)
     while [ $changed -eq 1 ]; do          # close over what kept candidates need
         changed=0
         for soname in "${!keep[@]}"; do
@@ -151,6 +156,82 @@ prune_orphans() {
             fi
         done <<< "${files[$soname]}"
     done
+}
+
+# --- symbols the payload takes from host-provided libraries ----------------------
+# GLib does not version its symbols, so the glibc-style version check cannot see
+# that bundled Qt needs a GLib function newer than the oldest supported host has:
+# that would only show up as "undefined symbol" at run time. So: before removing
+# the build machine's copies, record what they export (record_host_exports);
+# afterwards every symbol a bundled ELF imports from them must also exist in the
+# reference floor (host-abi/*.symbols, made by host-abi/make-reference.sh).
+
+# record_host_exports APPDIR OUT: "soname symbol" lines for every symbol the
+# bundled HOST_PROVIDED_LIBS copies define. Run before remove_host_provided.
+record_host_exports() {
+    local pat f so
+    : > "$2" || return 1
+    for pat in "${HOST_PROVIDED_LIBS[@]}"; do
+        for f in "$1"/usr/lib/$pat; do
+            [ -f "$f" ] || continue
+            so=$(elf_soname "$f")
+            nm -D --defined-only "$f" | awk -v so="$so" 'NF >= 3 { s = $NF; sub(/@.*/, "", s); print so, s }' >> "$2" ||
+                { echo "error: cannot read the symbols of $f" >&2; return 1; }
+        done
+    done
+}
+
+# check_host_symbols APPDIR EXPORTS REFERENCE: every strong undefined symbol of a
+# bundled ELF that one of the recorded host-provided libraries exports (and that
+# nothing bundled defines) must be in REFERENCE. Also fails when a bundled ELF
+# needs a host-provided library whose exports were never recorded. Lists each
+# offending file and symbol; prints a one-line summary on success.
+check_host_symbols() {
+    local d f rel so n pat label
+    [ -s "$2" ] || { echo "error: no host-library exports recorded in $2" >&2; return 1; }
+    [ -s "$3" ] || { echo "error: reference symbol list $3 is missing or empty" >&2; return 1; }
+    label=$(sed -n 's/^# reference: //p' "$3" | head -n 1)
+    d=$(mktemp -d) || return 1
+    : > "$d/def"; : > "$d/undef"; : > "$d/needed"
+    while IFS= read -r -d '' f; do
+        is_elf "$f" || continue
+        rel=${f#"$1"/}
+        nm -D --defined-only "$f" 2>/dev/null | awk 'NF >= 3 { s = $NF; sub(/@.*/, "", s); print s }' >> "$d/def"
+        nm -D --undefined-only "$f" 2>/dev/null |
+            awk -v r="$rel" '$1 == "U" { s = $2; sub(/@.*/, "", s); print r, s }' >> "$d/undef"
+        elf_needed "$f" | awk -v r="$rel" 'NF { print r, $1 }' >> "$d/needed"
+    done < <(find "$1/usr" -type f -print0)
+    # A needed host-provided soname with no recorded exports cannot be checked: refuse.
+    n=0
+    while read -r rel so; do
+        for pat in "${HOST_PROVIDED_LIBS[@]}"; do
+            # shellcheck disable=SC2254
+            case $so in $pat)
+                if ! awk -v so="$so" '$1 == so { found = 1; exit } END { exit !found }' "$2"; then
+                    echo "error: $rel needs host library $so, whose symbols were not recorded" >&2; n=1
+                fi ;;
+            esac
+        done
+    done < "$d/needed"
+    awk -v label="${label:-the reference}" '
+        FILENAME == ARGV[1] { from[$2] = $1; next }
+        FILENAME == ARGV[2] { if ($1 !~ /^#/ && NF >= 2) floor[$2] = 1; next }
+        FILENAME == ARGV[3] { def[$1] = 1; next }
+        ($2 in from) && !($2 in def) {
+            if (!(($1 SUBSEP $2) in seen)) { seen[$1, $2] = 1; used[$2] = 1 }
+            if (!($2 in floor) && !(($1 SUBSEP $2) in told)) {
+                told[$1, $2] = 1
+                printf "%s: needs %s from %s, which %s does not provide\n", $1, $2, from[$2], label > "/dev/stderr"
+                bad = 1
+            }
+        }
+        END {
+            if (bad) exit 1
+            for (s in used) k++
+            printf "host library symbol check OK: %d symbols from host GLib/PulseAudio, all in %s\n", k, label
+        }' "$2" "$3" "$d/def" "$d/undef" || n=1
+    rm -rf -- "$d"
+    return $n
 }
 
 # check_no_apprun_hooks APPDIR: our AppRun replaces linuxdeploy's. That is only
