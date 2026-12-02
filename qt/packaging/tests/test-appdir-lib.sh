@@ -233,7 +233,23 @@ out=$(check_host_symbols "$A" "$H/exports-two" "$H/ref-gio" 2>&1) && [[ $out == 
 { grep -v ' g_new$' "$H/exports"; echo 'libpulsecommon-17.0.so g_new'; } > "$H/exports-pc"
 { echo '# reference: Test floor'; printf 'libglib-2.0.so.0 %s\n' g_old g_shadowed; echo 'libpulsecommon-16.1.so g_new'; } > "$H/ref-pc"
 out=$(check_host_symbols "$A" "$H/exports-pc" "$H/ref-pc" 2>&1) && [[ $out == *"check OK: 3 symbols"* ]] &&
-    ok "libpulsecommon matches across its versioned soname (17.0 build host, 16.1 floor)" || bad "pulsecommon version" "$out"
+    ok "libpulsecommon symbols match across its versioned soname (17.0 build host, 16.1 floor)" || bad "pulsecommon version" "$out"
+{ grep -v ' g_new$' "$H/exports"; } > "$H/exports-nonew"   # g_new now only in pulsecommon-17.0, and missing from the floor
+{ echo '# reference: Test floor'; printf 'libglib-2.0.so.0 %s\n' g_old g_shadowed; echo 'libpulsecommon-16.1.so pa_other'; } > "$H/ref-pc2"
+if out=$(check_host_symbols "$A" "$H/exports-pc" "$H/ref-pc2" 2>&1); then bad "missing pulsecommon symbol must fail" "$out"
+else [[ $out == *"needs g_new from libpulsecommon-17.0.so, which"* ]] &&
+    ok "a failure names the real versioned soname, not the matching key" || bad "real soname in message" "$out"; fi
+# But a DT_NEEDED on the build host's libpulsecommon-17.0.so must match exactly:
+# the loader on a 16.1 host cannot open it.
+fresh_appdir pcneeded
+"$CC" -shared -fPIC -o "$A/usr/lib/libpulsecommon-17.0.so" -Wl,-soname,libpulsecommon-17.0.so "$H/glib.c" || exit 2
+"$CC" -shared -fPIC -Wl,--no-as-needed -o "$A/usr/lib/libuser.so.1" -Wl,-soname,libuser.so.1 "$H/qt.c" "$A/usr/lib/libpulsecommon-17.0.so" || exit 2
+record_host_exports "$A" "$H/exports-pcn"; remove_host_provided "$A" >/dev/null
+{ echo '# reference: Test floor'; printf 'libpulsecommon-16.1.so %s\n' g_old g_new g_shadowed g_weakly; } > "$H/ref-pcn"
+if out=$(check_host_symbols "$A" "$H/exports-pcn" "$H/ref-pcn" 2>&1); then bad "needing libpulsecommon-17.0.so against a 16.1 floor must fail" "$out"
+else [[ $out == *"needs host library libpulsecommon-17.0.so, which Test floor does not have"* ]] && [[ $out != *"check OK"* ]] &&
+    ok "a DT_NEEDED soname must exist exactly on the floor (libpulsecommon 17.0 vs 16.1)" || bad "exact needed soname" "$out"; fi
+A="$T/AppDir.hostsym"
 # Nothing to scan is an error, not "OK: 0 symbols".
 mkdir -p "$T/AppDir.noelf/usr/share"; echo text > "$T/AppDir.noelf/usr/share/x"
 if out=$(check_host_symbols "$T/AppDir.noelf" "$H/exports" "$H/ref-new" 2>&1); then bad "no ELF files must fail" "$out"
@@ -243,11 +259,15 @@ check_host_symbols "$T/AppDir.nonexistent" "$H/exports" "$H/ref-new" >/dev/null 
 echo '# reference: header only' > "$H/ref-header"
 check_host_symbols "$A" "$H/exports" "$H/ref-header" >/dev/null 2>&1 && bad "header-only reference must fail" ||
     ok "a header-only reference list fails"
+{ echo '# reference: malformed'; echo 'libglib-2.0.so.0'; echo ' '; } > "$H/ref-malformed"
+if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-malformed" 2>&1); then bad "malformed reference must fail" "$out"
+else [[ $out == *"has no symbols"* ]] && ok "a reference with no 'soname symbol' lines is reported as broken" ||
+    bad "malformed reference message" "$out"; fi
 # is_elf is silent on files it cannot read.
 : > "$T/unreadable"; chmod 000 "$T/unreadable"
 if [ "$(id -u)" -ne 0 ]; then
-    err=$( { is_elf "$T/unreadable"; is_elf "$T/does-not-exist"; } 2>&1 ); rc=$?
-    [ -z "$err" ] && ok "is_elf is silent (and false) on unreadable or missing files" || bad "is_elf noise" "$err"
+    err=$( { is_elf "$T/unreadable" && echo "TRUE-unreadable"; is_elf "$T/does-not-exist" && echo "TRUE-missing"; } 2>&1 )
+    [ -z "$err" ] && ok "is_elf is silent and false on unreadable or missing files" || bad "is_elf noise or true" "$err"
 fi
 chmod 644 "$T/unreadable"
 
@@ -273,17 +293,18 @@ echo 'void pa_fn(void){}' > "$T/pa.c"; echo 'void pa_common_fn(void){}' > "$T/pa
 "$CC" -shared -fPIC -o "$RL/libpulse-simple.so.0.1.1" -Wl,-soname,libpulse-simple.so.0 "$T/pa.c" || exit 2
 "$CC" -shared -fPIC -o "$RL/pulseaudio/libpulsecommon-16.1.so" -Wl,-soname,libpulsecommon-16.1.so "$T/pac.c" || exit 2
 printf 'Package: libglib2.0-0t64\nVersion: 2.80.0-1\n\nPackage: libpulse0\nVersion: 1:16.1-1\n\n' > "$RF/var/lib/dpkg/status"
-if out=$("$MAKE_REF" "$RF" "Fake 24.04" 2>&1); then
+if out=$("$MAKE_REF" "$RF" "Fake 24.04" "$T/ref.symbols" 2>&1 && cat "$T/ref.symbols"); then
     [[ $out == *"# reference: Fake 24.04"* ]] && [[ $out == *"libglib2.0-0t64 2.80.0-1"* ]] &&
     [[ $out == *"libgthread-2.0.so.0 gthread_fn"* ]] && [[ $out == *"libpulsecommon-16.1.so pa_common_fn"* ]] &&
         ok "make-reference lists every host library, incl. libpulsecommon in pulseaudio/" || bad "make-reference content" "$out"
 else bad "make-reference on a complete rootfs" "$out"; fi
 rm -f "$RL"/libgthread-2.0.so.0*
-if out=$("$MAKE_REF" "$RF" "Fake" 2>&1); then bad "make-reference must fail when a host library is missing" "$out"
+cp "$T/ref.symbols" "$T/ref.before"
+if out=$("$MAKE_REF" "$RF" "Fake" "$T/ref.symbols" 2>&1); then bad "make-reference must fail when a host library is missing" "$out"
 else [[ $out == *"no library matching libgthread-2.0.so*"* ]] && ok "make-reference fails when a host library is missing" ||
     bad "make-reference missing message" "$out"; fi
-stdout=$("$MAKE_REF" "$RF" "Fake" 2>/dev/null)
-[ -z "$stdout" ] && ok "a failed make-reference writes nothing (no header-only list)" || bad "failed make-reference output" "$stdout"
+cmp -s "$T/ref.symbols" "$T/ref.before" && [ -z "$(ls "$T" | grep 'ref.symbols.')" ] &&
+    ok "a failed make-reference leaves the existing list untouched (no temp left behind)" || bad "failed make-reference changed the list"
 
 # A failed SDK copy stops bundle_sdk (it runs inside $(...), where set -e does not).
 fresh_appdir copyfail

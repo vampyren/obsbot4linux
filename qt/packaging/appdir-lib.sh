@@ -183,10 +183,6 @@ record_host_exports() {
     sort -u -o "$2" "$2"    # a soname symlink and its file would list everything twice
 }
 
-# host_soname_key SONAME: the name a host library is matched by across distros.
-# libpulsecommon carries PulseAudio's version in its soname (16.1 on the floor,
-# 17.0 on a newer build host); every other host-provided soname is stable.
-host_soname_key() { case $1 in libpulsecommon-*.so) echo libpulsecommon ;; *) echo "$1" ;; esac; }
 
 # check_host_symbols APPDIR EXPORTS REFERENCE: fail closed unless
 #  - every host-provided soname a bundled ELF needs is in REFERENCE, with
@@ -199,9 +195,9 @@ host_soname_key() { case $1 in libpulsecommon-*.so) echo libpulsecommon ;; *) ec
 # from them, is an error rather than a vacuous pass. Lists each offending file
 # and symbol; prints a one-line summary on success.
 check_host_symbols() {
-    local d f rel so key n=0 elves=0 pat label
+    local d f rel so n=0 elves=0 pat label
     [ -s "$2" ] || { echo "error: no host-library exports recorded in $2" >&2; return 1; }
-    if ! grep -q '^[^#]' "$3" 2>/dev/null; then
+    if ! awk '$1 !~ /^#/ && NF >= 2 { f = 1; exit } END { exit !f }' "$3" 2>/dev/null; then
         echo "error: reference symbol list $3 is missing or has no symbols" >&2; return 1
     fi
     [ -d "$1/usr" ] || { echo "error: $1/usr not found" >&2; return 1; }
@@ -231,12 +227,11 @@ check_host_symbols() {
             # shellcheck disable=SC2254
             case $so in $pat)
                 echo "$so" >> "$d/needed-host"
-                key=$(host_soname_key "$so")
                 if ! awk -v so="$so" '$1 == so { found = 1; exit } END { exit !found }' "$2"; then
                     echo "error: $rel needs host library $so, whose symbols were not recorded" >&2; n=1
                 fi
-                if ! awk -v k="$key" '$1 !~ /^#/ { s = $1; if (s ~ /^libpulsecommon-.*\.so$/) s = "libpulsecommon"
-                                                   if (s == k) { found = 1; exit } } END { exit !found }' "$3"; then
+                # Exact name: the loader opens DT_NEEDED by file name.
+                if ! awk -v so="$so" '$1 == so { found = 1; exit } END { exit !found }' "$3"; then
                     echo "error: $rel needs host library $so, which $label does not have" >&2; n=1
                 fi ;;
             esac
@@ -245,13 +240,16 @@ check_host_symbols() {
     # Each import a recorded host library exports must be exported by one of
     # those same libraries (by soname key) in the floor.
     if ! awk -v label="$label" -v musthave="$([ -s "$d/needed-host" ] && echo 1 || echo 0)" -v out="$d/count" '
+        # Symbols are matched by soname key: libpulsecommon carries PulseAudio`s
+        # version in its soname (16.1 on the floor, 17.0 on a newer build host).
+        # Only for symbols: DT_NEEDED is matched exactly above, as the loader does.
         function key(s) { if (s ~ /^libpulsecommon-.*\.so$/) return "libpulsecommon"; return s }
-        FILENAME == ARGV[1] { k = key($1); if (index(" " hx[$2] " ", " " k " ") == 0) hx[$2] = hx[$2] " " k; next }
+        FILENAME == ARGV[1] { if (index(" " hx[$2] " ", " " $1 " ") == 0) hx[$2] = hx[$2] " " $1; next }
         FILENAME == ARGV[2] { if ($1 !~ /^#/ && NF >= 2) floor[key($1), $2] = 1; next }
         ($2 in hx) {
             used[$2] = 1
             m = split(hx[$2], sos, " "); okay = 0
-            for (i = 1; i <= m; i++) if ((sos[i], $2) in floor) okay = 1
+            for (i = 1; i <= m; i++) if ((key(sos[i]), $2) in floor) okay = 1
             if (!okay && !(($1, $2) in told)) {
                 told[$1, $2] = 1
                 printf "%s: needs %s from%s, which %s does not provide\n", $1, $2, hx[$2], label > "/dev/stderr"

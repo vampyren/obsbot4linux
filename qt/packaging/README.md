@@ -59,7 +59,7 @@ GLib does not version its symbols, so the glibc check cannot see a GLib function
 that is too new. The build therefore also checks every symbol the payload takes
 from those host libraries against the oldest supported host's copies —
 `host-abi/ubuntu-24.04.symbols` (GLib 2.80, PulseAudio 16.1), regenerated with
-`host-abi/make-reference.sh` — and fails, naming the file and symbol, otherwise.
+`host-abi/make-reference.sh ROOTFS LABEL OUTFILE` — and fails, naming the file and symbol, otherwise.
 
 ### Startup pre-check (`AppRun`)
 `AppRun` is a small POSIX shell script. Before starting the app it checks,
