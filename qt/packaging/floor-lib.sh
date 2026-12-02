@@ -31,7 +31,7 @@ parse_loader_trace() {
 
 # parse_late_load OUT STATUS PATHS: read the result file of one run of the
 # late-load probe (floor/late-load.c). Success means: exit 0, the last line
-# "OK", and every other line "LOADED /absolute/path". A "FAIL ..." line is the
+# "OK", and every other line "LOADED /absolute/path" (a relative name fails). A "FAIL ..." line is the
 # loader's own reason. Writes the loaded paths to PATHS; prints problems on
 # stderr. (The app's own output is not judged: its libraries may log while
 # they initialise.)
@@ -41,6 +41,7 @@ parse_late_load() {
     while IFS= read -r line || [ -n "$line" ]; do
         case $line in
             'LOADED /'*) printf '%s\n' "${line#LOADED }" >> "$3" ;;
+            'LOADED '*) printf '    loaded through a relative path, which resolves only from one working directory: %s\n' "${line#LOADED }" >&2; bad=1 ;;
             OK) ;;
             'FAIL '*) printf '    %s\n' "${line#FAIL }" >&2; bad=1 ;;
             *) printf '    unexpected output: %s\n' "$line" >&2; bad=1 ;;

@@ -122,8 +122,8 @@ int base_fn(void);
 int qok(void) { return g_str_has_prefix("ab", "a") + base_fn(); }
 EOF
 cat > "$S/qnewglib.c" <<'EOF'
-#include <gio/gio.h>
-int qnew(void) { return g_resources_has_children("/x"); }   /* GLib 2.84; the floor has 2.80 */
+int g_resources_has_children(const char *path);            /* GLib 2.84; the floor has 2.80 */
+int qnew(void) { return g_resources_has_children("/x"); }   /* declared here: any GLib headers do */
 EOF
 cat > "$S/qnewc.c" <<'EOF'
 #include <stddef.h>
@@ -244,6 +244,60 @@ run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 0 ] && [[ $out == *"all 2 plugins open in the started app"* ]] &&
     ok "a plugin already loaded at startup (another path to the same file) is recognised" || bad "plugin loaded at startup" "rc=$rc $out"
 
+# A startup library that cannot initialise: one clear stop, not one error per plugin.
+base_appdir ctorfail
+printf '#include <stdlib.h>\n__attribute__((constructor)) static void boom(void) { abort(); }\nint base_fn(void) { return 0; }\n' > "$S/base-abort.c"
+cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 "$S/base-abort.c"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"does not start in the plugin probe"* ]] && [[ $out != *"libqok.so:"* ]] &&
+    ok "an app whose startup libraries fail to initialise stops once, before the plugins" || bad "startup constructor" "rc=$rc $out"
+
+# A startup library whose constructor starts a helper process: the helper must
+# run normally (not the probe), and the app's own result must stand.
+base_appdir helper
+printf '#include <stdlib.h>\n__attribute__((constructor)) static void helper(void) { if (system("/bin/true") != 0) abort(); }\nint base_fn(void) { return 0; }\n' > "$S/base-helper.c"
+cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 "$S/base-helper.c"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"all 1 plugins open in the started app"* ]] &&
+    ok "a helper process started at startup does not take over the probe" || bad "startup helper" "rc=$rc $out"
+
+# The probe itself (floor/late-load.c), driven directly in the floor.
+base_appdir probe
+PR="$T/probe-srv"; mkdir -p "$PR"
+cc_ -shared -fPIC -O2 -o "$PR/late.so" "$(dirname -- "$CHECK")/floor/late-load.c"
+# in_floor CMD...: run CMD in the floor with the probe's settings; sets rc, out.
+in_floor() {
+    out=$(bwrap --unshare-all --die-with-parent --clearenv --ro-bind "$FLOOR" / --dev /dev --proc /proc \
+        --tmpfs /tmp --ro-bind "$A" /mnt --bind "$PR" /srv --setenv PATH /usr/bin:/bin \
+        --setenv LD_PRELOAD /srv/late.so --setenv FLOOR_PLUGIN /mnt/usr/plugins/ok/libqok.so \
+        --setenv FLOOR_OUT /srv/result --setenv FLOOR_EXE /mnt/usr/bin/obsbot4linux "$@" 2>&1); rc=$?
+}
+rm -f "$PR/result"; in_floor /bin/echo helper-ran
+[ $rc -eq 0 ] && [ "$out" = helper-ran ] && [ ! -e "$PR/result" ] &&
+    ok "the probe leaves any program but the app to run normally (no result written)" || bad "probe in a helper" "rc=$rc out=$out"
+echo stale > "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
+[ $rc -eq 2 ] && [[ $out == *"cannot create the result file"* ]] && [ "$(cat "$PR/result")" = stale ] &&
+    ok "the probe refuses to overwrite an existing result (second writer)" || bad "probe second writer" "rc=$rc out=$out"
+rm -f "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
+[ $rc -eq 0 ] && [ "$(tail -n 1 "$PR/result")" = OK ] && grep -qx 'LOADED /mnt/usr/plugins/ok/libqok.so' "$PR/result" &&
+    ok "the probe opens the plugin in the app and writes its result" || bad "probe in the app" "rc=$rc out=$out"
+
+# A plugin that needs a library by a relative path ("lib/…/libm.so.6"): it
+# loads only when started from /, so it fails; the same library by name passes.
+echo 'double sqrt(double); double qrel(double x) { return sqrt(x); }' > "$S/qrel.c"
+mkdir -p "$L/rel"
+cc_ -shared -fPIC -o "$L/rel/libm.so.6" -Wl,-soname,lib/x86_64-linux-gnu/libm.so.6 "$S/x.c"
+base_appdir relative
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" "$L/rel/libm.so.6"
+readelf -d "$A/usr/plugins/ok/libqrel.so" | grep -qF '[lib/x86_64-linux-gnu/libm.so.6]' || { echo "error: relative-path fixture has no relative NEEDED"; exit 2; }
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so:"* ]] && [[ $out == *"relative path"*"lib/x86_64-linux-gnu/libm.so.6"* ]] &&
+    ok "a plugin needing a library by a relative path fails" || bad "relative path" "rc=$rc $out"
+base_appdir relctl
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" -lm
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && ok "...and the same plugin needing libm by name passes" || bad "relative control" "rc=$rc $out"
+
 base_appdir stray
 cp "$L/libnotthere.so.7" "$A/usr/lib/libstray.so.7"
 run --no-launch "$FLOOR" 2.39 "$A"
@@ -268,8 +322,16 @@ run --no-launch "$FLOOR" 2.39 "$A"
 A="$T/AppDir.ok"
 run --no-launch "$FLOOR" 2.40 "$A"
 [ $rc -eq 2 ] && [[ $out == *"the floor has glibc 2.39, but the AppImage targets glibc 2.40"* ]] && ok "a floor with another glibc is refused" || bad "glibc mismatch" "rc=$rc $out"
-run --no-launch / 2.39 "$A"
-[ $rc -eq 2 ] && [[ $out == *"expected 'ubuntu 24.04'"* ]] && ok "a system that is not Ubuntu 24.04 is refused" || bad "wrong floor" "rc=$rc $out"
+# A system root that is not Ubuntu 24.04: just enough of the floor's own tools
+# to run the identity check, with another os-release (whatever this host is).
+O="$T/otheros"; mkdir -p "$O/usr/bin" "$O/usr/lib/x86_64-linux-gnu" "$O/usr/lib64" "$O/etc" "$O/dev" "$O/proc" "$O/tmp" "$O/mnt" "$O/srv"
+ln -s usr/bin "$O/bin"; ln -s usr/lib "$O/lib"; ln -s usr/lib64 "$O/lib64"
+cp -L "$FLOOR/usr/bin/dash" "$O/usr/bin/sh"; cp -L "$FLOOR/usr/bin/timeout" "$FLOOR/usr/bin/env" "$O/usr/bin/"
+cp -L "$FLOOR/usr/lib/x86_64-linux-gnu/libc.so.6" "$O/usr/lib/x86_64-linux-gnu/"
+cp -L "$FLOOR/usr/lib64/ld-linux-x86-64.so.2" "$O/usr/lib64/"
+printf 'ID=fedora\nVERSION_ID=99\n' > "$O/etc/os-release"
+run --no-launch "$O" 2.39 "$A"
+[ $rc -eq 2 ] && [[ $out == *"is 'fedora 99', expected 'ubuntu 24.04'"* ]] && ok "a system that is not Ubuntu 24.04 is refused" || bad "wrong floor" "rc=$rc $out"
 run --no-launch "$T/nonexistent" 2.39 "$A"
 [ $rc -eq 2 ] && [[ $out == *"floor system not found"* ]] && ok "a missing floor is an error" || bad "missing floor" "rc=$rc $out"
 run "$FLOOR" 2.39

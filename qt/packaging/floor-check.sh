@@ -162,7 +162,7 @@ parse_loader_trace "$WORK/o" "$WORK/e" "$st" "$WORK/p" 2> "$WORK/why" ||
 probe() {
     local st=0
     rm -f "$WORK/out/probe.out"
-    sandbox LD_PRELOAD=/srv/floor-late-load.so LD_BIND_NOW=1 FLOOR_PLUGIN="$1" FLOOR_OUT=/srv/probe.out HOME=/tmp -- \
+    sandbox LD_PRELOAD=/srv/floor-late-load.so LD_BIND_NOW=1 FLOOR_PLUGIN="$1" FLOOR_OUT=/srv/probe.out FLOOR_EXE="/mnt/$EXE_REL" HOME=/tmp -- \
         "/mnt/$EXE_REL" > "$WORK/e" 2>&1 || st=$?
     [ -f "$WORK/out/probe.out" ] || : > "$WORK/out/probe.out"
     parse_late_load "$WORK/out/probe.out" "$st" "$WORK/p" 2> "$WORK/why"
@@ -180,8 +180,8 @@ probe libc.so.6 || { probe_failed "$EXE_REL (started without a plugin)"; fail "t
 late() {
     local p found=0
     probe "/mnt/$2" || { probe_failed "$1"; return 1; }
-    while IFS= read -r p; do                # matched by resolved path, like cover
-        [ "${p#/mnt/}" != "$p" ] && [ "$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null)" = "$APPDIR/$2" ] && found=1
+    while IFS= read -r p; do                # matched by file identity, as the loader does
+        [ "${p#/mnt/}" != "$p" ] && [ "$APPDIR/${p#/mnt/}" -ef "$APPDIR/$2" ] && found=1
     done < "$WORK/p"
     [ $found -eq 1 ] || { echo "  $1: the probe did not report the file itself as loaded" >&2; return 1; }
     cover "$1" "$WORK/p"
@@ -216,7 +216,8 @@ mkdir -p /tmp/home /tmp/run && chmod 700 /tmp/run
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run DISPLAY=:99
 Xvfb :99 -screen 0 1600x1100x24 -nolisten tcp > /srv/xvfb.log 2>&1 &
 XV=$!
-i=0; while [ ! -e /tmp/.X11-unix/X99 ] && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+# Ready when it answers, not when its socket appears (that comes first).
+i=0; while ! xwininfo -root > /dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
 QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
 # Running, not exited and not a zombie waiting to be reaped.
