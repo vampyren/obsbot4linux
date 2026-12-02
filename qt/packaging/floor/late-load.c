@@ -13,7 +13,7 @@
  * Its settings are read and removed from the environment in its constructor,
  * so processes started later do not inherit them; a process that inherited
  * them anyway and is not $FLOOR_EXE (a helper a library starts) runs normally,
- * as does any process when FLOOR_EXE is missing or does not resolve. The app
+ * as does any process when FLOOR_EXE is missing, too long or does not resolve. The app
  * itself with FLOOR_PLUGIN or FLOOR_OUT missing or too long stops (exit 2).
  * It needs nothing but libc and defines nothing else, so it changes no library
  * choice the app makes. */

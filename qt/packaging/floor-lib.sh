@@ -53,6 +53,16 @@ parse_late_load() {
     return $bad
 }
 
+# floor_path_entries SPEC: print each ':'-separated entry of a library search
+# path, one per line, keeping empty ones ("lib:" is "lib" and "", "" is "").
+floor_path_entries() {
+    local rest=$1
+    while :; do
+        printf '%s\n' "${rest%%:*}"
+        case $rest in *:*) rest=${rest#*:} ;; *) return 0 ;; esac
+    done
+}
+
 # floor_role REL: how the app loads the ELF at AppDir-relative path REL.
 #   exe     — usr/bin/obsbot4linux, started by AppRun
 #   plugin  — anything under usr/plugins or usr/qml: Qt dlopens it into the app

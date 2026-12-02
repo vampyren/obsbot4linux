@@ -69,6 +69,12 @@ ${tab}/lib64/ld-linux-x86-64.so.2 (0x0000700000003000)
     [ $rc -ne 0 ] && [[ $why == *"did not finish"* ]] && ok "a probe run without OK fails" || bad "probe no OK" "rc=$rc why=$why"
     late $'garbage\nLOADED /x\nOK\n' 0
     [ $rc -ne 0 ] && [[ $why == *"unexpected output"* ]] && ok "unexpected lines in the probe's result file fail" || bad "probe stray line" "rc=$rc why=$why"
+    for spec in 'lib:' '$ORIGIN:lib' ''; do
+        got=$(floor_path_entries "$spec" | paste -sd'|' -)
+        case $spec in 'lib:') want='lib|' ;; '$ORIGIN:lib') want='$ORIGIN|lib' ;; '') want='' ;; esac
+        [ "$got" = "$want" ] && [ "$(floor_path_entries "$spec" | wc -l)" -eq $(( $(tr -cd : <<< "$spec" | wc -c) + 1 )) ] &&
+            ok "search path '$spec' splits into every entry, empty ones included" || bad "split '$spec'" "got=$got"
+    done
     late $'LOADED lib/x86_64-linux-gnu/libm.so.6\nOK\n' 0
     [ $rc -ne 0 ] && [[ $why == *"relative path"* ]] && ok "a library loaded by a relative name fails" || bad "probe relative" "rc=$rc why=$why"
     late $'LOADED /x\nOK\n' 124
@@ -334,6 +340,13 @@ cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'lib::$OR
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"libqrp.so: library search path has the relative entry 'lib'"* ]] && [[ $out == *"libqrp.so: library search path (lib::"*"has an empty entry"* ]] &&
     ok "a relative or empty library search path entry fails, named" || bad "relative runpath" "rc=$rc $out"
+for rp in 'lib' '$ORIGIN:lib' '$ORIGIN:'; do
+    base_appdir runpathlast
+    cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,"$rp"
+    run --no-launch "$FLOOR" 2.39 "$A"
+    [ $rc -eq 1 ] && [[ $out == *"libqrp.so: library search path"* ]] &&
+        ok "a bad search path entry in last place fails ('$rp')" || bad "runpath last '$rp'" "rc=$rc $out"
+done
 base_appdir runpathok
 cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'/opt/vendor/lib:$ORIGIN/../../lib:$ORIGIN'
 run --no-launch "$FLOOR" 2.39 "$A"
@@ -465,22 +478,39 @@ SECONDS=0; FLOOR_LAUNCH_SECONDS=15 FLOOR_SELFTEST_SECONDS=5 run "$FLOOR" 2.39 "$
     ok "a self-test that never returns, in an app that ignores TERM, ends the check as a failure" || bad "stuck app" "rc=$rc took=${took}s $out"
 
 # --- display start-up, with a stand-in Xvfb ---------------------------------------
-# A copy of the floor made of hard links (no data copied), next to it (same
-# file system); only its Xvfb entry is replaced: unlinked first, so the floor
-# itself is never written.
-TF="$(dirname -- "$FLOOR")/.test-floor.$$"
-cp -al -- "$FLOOR" "$TF" || { echo "error: cannot make a linked copy of the floor at $TF"; rm -rf -- "$TF"; exit 2; }
-trap 'rm -rf -- "$T" "$TF"' EXIT
-ln -- "$FLOOR/usr/bin/Xvfb" "$TF/usr/bin/Xvfb.real"
-stub_xvfb() { rm -f -- "$TF/usr/bin/Xvfb"; printf '#!/bin/sh\n%s\n' "$1" > "$TF/usr/bin/Xvfb"; chmod 755 "$TF/usr/bin/Xvfb"; }
+# Nothing is written to the floor: a test-local "bwrap" wrapper, first on the
+# check's PATH, adds two read-only mounts inside the sandbox right after the
+# floor's root mount: the stand-in over /usr/bin/Xvfb, and the floor's real
+# Xvfb over /usr/bin/xvfb-run (a script the check never uses). The floor is
+# given through a symlink here, and its Xvfb is checked unchanged afterwards.
+REAL_BWRAP=$(command -v bwrap)
+XS="$T/xstub"; mkdir -p "$XS/bin"
+{
+    echo '#!/bin/bash'
+    echo 'args=()'
+    echo 'while [ $# -gt 0 ]; do'
+    echo '    if [ "$1" = --ro-bind ] && [ "${3:-}" = / ]; then'
+    printf '        args+=(--ro-bind "$2" / --ro-bind %q /usr/bin/Xvfb --ro-bind "$2/usr/bin/Xvfb" /usr/bin/xvfb-run); shift 3; continue\n' "$XS/Xvfb"
+    echo '    fi'
+    echo '    args+=("$1"); shift'
+    echo 'done'
+    printf 'exec %q "${args[@]}"\n' "$REAL_BWRAP"
+} > "$XS/bin/bwrap"
+chmod 755 "$XS/bin/bwrap"
+stub_xvfb() { printf '#!/bin/sh\n%s\n' "$1" > "$XS/Xvfb"; chmod 755 "$XS/Xvfb"; }
+ln -s -- "$FLOOR" "$T/floor-link"
+xvfb_before=$(sha256sum < "$FLOOR/usr/bin/Xvfb"); links_before=$(stat -c %h "$FLOOR/usr/bin/Xvfb")
 win_appdir slowx -DLIFETIME=60 -DSELFTEST_RC=3
-stub_xvfb 'sleep 7; exec /usr/bin/Xvfb.real "$@"'
-FLOOR_LAUNCH_SECONDS=15 run "$TF" 2.39 "$A"
-[ $rc -eq 0 ] && [[ $out == *"launch OK"* ]] && ok "a display that starts 7 s late is waited for" || bad "slow display" "rc=$rc $out"
-# Silent: a real server on :98, paused once it answers, reached through :99's socket.
-stub_xvfb '/usr/bin/Xvfb.real :98 -nolisten tcp & p=$!; while [ ! -e /tmp/.X11-unix/X98 ]; do sleep 0.05; done; sleep 0.5; kill -STOP $p; ln -s X98 /tmp/.X11-unix/X99; wait $p'
-SECONDS=0; FLOOR_LAUNCH_SECONDS=15 run "$TF" 2.39 "$A"; took=$SECONDS
-[ $rc -eq 2 ] && [[ $out == *"virtual display (Xvfb) did not answer"* ]] && [[ $out != *"window"* ]] && [ $took -lt 40 ] &&
+stub_xvfb 'sleep 4; exec /usr/bin/xvfb-run "$@"'
+SECONDS=0; PATH="$XS/bin:$PATH" FLOOR_LAUNCH_SECONDS=15 run "$T/floor-link" 2.39 "$A"; took=$SECONDS
+[ $rc -eq 0 ] && [[ $out == *"launch OK"* ]] && [ $took -ge 4 ] && ok "a display that starts 4 s late is waited for" || bad "slow display" "rc=$rc took=${took}s $out"
+# Silent: a real server on :98, paused once it answers, reached through :99's
+# socket. The stub says so in the display log (shown by the check).
+stub_xvfb '/usr/bin/xvfb-run :98 -nolisten tcp & p=$!; until xwininfo -root -display :98 >/dev/null 2>&1; do sleep 0.1; done; kill -STOP $p; ln -s X98 /tmp/.X11-unix/X99; echo "stub: display answered, now paused"; wait $p'
+SECONDS=0; PATH="$XS/bin:$PATH" FLOOR_LAUNCH_SECONDS=15 run "$T/floor-link" 2.39 "$A"; took=$SECONDS
+[ $rc -eq 2 ] && [[ $out == *"virtual display (Xvfb) did not answer"* ]] && [[ $out == *"stub: display answered, now paused"* ]] && [[ $out != *"window"* ]] && [ $took -lt 40 ] &&
     ok "a display that accepts connections but never answers stops the launch, as a display problem" || bad "silent display" "rc=$rc took=${took}s $out"
+[ "$(sha256sum < "$FLOOR/usr/bin/Xvfb")" = "$xvfb_before" ] && [ "$(stat -c %h "$FLOOR/usr/bin/Xvfb")" = "$links_before" ] &&
+    [ ! -e "$FLOOR/usr/bin/Xvfb.real" ] && ok "the display tests leave the floor's Xvfb untouched" || bad "floor Xvfb changed"
 
 done_

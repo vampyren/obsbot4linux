@@ -125,7 +125,9 @@ done < "$LIST"
 # entry that is relative or empty (empty means the current directory). Refused
 # for every bundled file before any run, whatever a run's own directory would
 # resolve. A needed library named by an absolute path is refused too: it is
-# the build machine's path. ($ORIGIN, the file's own directory, is fine.)
+# the build machine's path. ($ORIGIN, the file's own directory, is fine. An
+# absolute search path entry is allowed: the January SDK's libdev.so carries
+# one from OBSBOT's build machine, and that file ships byte-identical.)
 for rel in "${!role[@]}"; do
     dyn=$(LC_ALL=C readelf -dW "$APPDIR/$rel" 2>&1) || die "cannot read the dynamic section of $rel"
     while IFS= read -r n; do
@@ -136,15 +138,13 @@ for rel in "${!role[@]}"; do
         esac
     done < <(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$dyn")
     while IFS= read -r sp; do
-        IFS=: read -r -a entries <<< "$sp:"     # the extra ':' keeps a trailing empty entry
-        unset 'entries[${#entries[@]}-1]'
-        for e in "${entries[@]}"; do
+        while IFS= read -r e; do
             case $e in
                 /*|'$ORIGIN'|'$ORIGIN'/*|'${ORIGIN}'|'${ORIGIN}'/*) ;;
                 '') echo "  $rel: library search path ($sp) has an empty entry, which means the working directory" >&2; problems=1 ;;
                 *) echo "  $rel: library search path has the relative entry '$e', which depends on the working directory" >&2; problems=1 ;;
             esac
-        done
+        done < <(floor_path_entries "$sp")
     done < <(sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\].*/\2/p' <<< "$dyn")
 done
 [ $problems -eq 0 ] || fail "bundled files the loader check refuses (above)"
@@ -246,9 +246,9 @@ mkdir -p /tmp/home /tmp/run && chmod 700 /tmp/run
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run DISPLAY=:99
 Xvfb :99 -screen 0 1600x1100x24 -nolisten tcp > /srv/xvfb.log 2>&1 &
 XV=$!
-# Ready when it answers, not when its socket appears (that comes first): up
-# to 10 seconds in all, each attempt bounded too (a display can accept a
-# connection and never reply).
+# Ready when it answers, not when its socket appears (that comes first): new
+# attempts for 10 seconds (whole-second clock: 9 to 10 s), each bounded to
+# 2 s (a display can accept a connection and never reply).
 ready() { timeout -k 1 2 xwininfo -root > /dev/null 2>&1; }
 end=$(( $(date +%s) + 10 ))
 until ready; do
@@ -259,15 +259,15 @@ QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
 # Running, not exited and not a zombie waiting to be reaped.
 alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]; }
-win=''; i=0; gone=0
-while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ]; do
+win=''; gone=0; wend=$(( $(date +%s) + LIMIT ))
+while [ -z "$win" ] && [ "$(date +%s)" -lt "$wend" ]; do
     alive || { gone=1; break; }
     for id in $(timeout -k 1 2 xwininfo -root -tree 2>/dev/null | awk '/"OBSBOT/ { print $1 }'); do
         info=$(timeout -k 1 2 xwininfo -id "$id" 2>/dev/null)
         w=$(printf '%s\n' "$info" | awk '/Width:/ { print $2 }')
         if printf '%s\n' "$info" | grep -q IsViewable && [ "${w:-0}" -gt 200 ]; then win=$id; break; fi
     done
-    [ -n "$win" ] || { sleep 0.5; i=$((i+1)); }
+    [ -n "$win" ] || sleep 0.5
 done
 # No window: the app either exited (during the wait, or in its last half
 # second) or is still running without one.
