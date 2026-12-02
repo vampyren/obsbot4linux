@@ -85,7 +85,7 @@ bundle_sdk() {
 # folder would be just as loadable.
 assert_single_sdk() {
     local files
-    files=$(find "$1" \( -type f -o -type l \) -name 'libdev.so*' -printf '%P\n' | sort)
+    files=$(find "$1/" \( -type f -o -type l \) -name 'libdev.so*' -printf '%P\n' | sort)
     if [ "$files" != "usr/lib/$2" ]; then
         echo "error: bundled SDK files [$(printf '%s ' $files)] != the linked soname at [usr/lib/$2]" >&2
         return 1
@@ -97,7 +97,7 @@ assert_single_sdk() {
 host_provided_files() {
     local pat args=()
     for pat in "${HOST_PROVIDED_LIBS[@]}"; do args+=(-o -name "$pat"); done
-    find "$1" \( -type f -o -type l \) \( "${args[@]:1}" \) -print0
+    find "$1/" \( -type f -o -type l \) \( "${args[@]:1}" \) -print0
 }
 
 # remove_host_provided APPDIR: delete the HOST_PROVIDED_LIBS copies, wherever
@@ -111,8 +111,24 @@ remove_host_provided() {
     if [ -n "$left" ]; then echo "error: host-provided libraries still bundled: $left" >&2; return 1; fi
 }
 
-# elf_needed FILE: the file's DT_NEEDED sonames, one per line.
-elf_needed() { readelf -dW "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'; }
+# elf_needed FILE: the file's DT_NEEDED sonames, one per line. Fails (with
+# readelf's message on stderr) when readelf cannot read the file: callers must
+# not mistake an unreadable file for one that needs nothing.
+elf_needed() {
+    local out
+    out=$(LC_ALL=C readelf -dW "$1" 2>&1) || { echo "error: readelf cannot read $1: ${out%%$'\n'*}" >&2; return 1; }
+    sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$out"
+}
+
+# elf_files DIR OUT: NUL-separated list of every regular file with the ELF magic
+# under DIR (DIR may be a symlink). Fails if find fails.
+elf_files() {
+    local f
+    : > "$2" || return 1
+    find "$1/" -type f -print0 > "$2.all" || { echo "error: cannot list $1" >&2; rm -f -- "$2.all"; return 1; }
+    while IFS= read -r -d '' f; do is_elf "$f" && printf '%s\0' "$f" >> "$2"; done < "$2.all"
+    rm -f -- "$2.all"
+}
 
 # prune_orphans APPDIR: remove each ORPHAN_CANDIDATES library that nothing else
 # bundled reaches. Roots are every bundled ELF (any regular file in the AppDir
@@ -138,23 +154,32 @@ prune_orphans() {
     done
     [ ${#files[@]} -gt 0 ] || return 0
     local -A keep=()
+    local list deps roots=0
+    list=$(mktemp) || return 1
+    elf_files "$1" "$list" || { rm -f -- "$list"; return 1; }
     while IFS= read -r -d '' f; do
         [ -n "${is_cand[$f]:-}" ] && continue
-        is_elf "$f" || continue
+        roots=$((roots + 1))
+        deps=$(elf_needed "$f") || { rm -f -- "$list"; return 1; }
         while IFS= read -r soname; do
             if [ -n "$soname" ] && [ -n "${files[$soname]:-}" ]; then keep[$soname]=1; fi
-        done < <(elf_needed "$f")
-    done < <(find "$1" -type f -print0)
+        done <<< "$deps"
+    done < "$list"
+    rm -f -- "$list"
+    # No root at all means the scan saw nothing (wrong path?): deleting every
+    # candidate on that basis would be wrong.
+    [ $roots -gt 0 ] || { echo "error: prune_orphans found no ELF files in $1" >&2; return 1; }
     while [ $changed -eq 1 ]; do          # close over what kept candidates need
         changed=0
         for soname in "${!keep[@]}"; do
             while IFS= read -r f; do
                 [ -n "$f" ] || continue
+                deps=$(elf_needed "$f") || return 1
                 while IFS= read -r dep; do
                     if [ -n "$dep" ] && [ -n "${files[$dep]:-}" ] && [ -z "${keep[$dep]:-}" ]; then
                         keep[$dep]=1; changed=1
                     fi
-                done < <(elf_needed "$f")
+                done <<< "$deps"
             done <<< "${files[$soname]}"
         done
     done
@@ -214,18 +239,16 @@ check_host_symbols() {
     label=${label:-the reference}
     d=$(mktemp -d) || return 1
     : > "$d/undef"; : > "$d/needed"; : > "$d/needed-host"
-    if ! find "$1" -type f -print0 > "$d/files"; then
-        echo "error: cannot list $1" >&2; rm -rf -- "$d"; return 1
-    fi
+    elf_files "$1" "$d/files" || { rm -rf -- "$d"; return 1; }
     while IFS= read -r -d '' f; do
-        is_elf "$f" || continue
         elves=$((elves + 1))
         rel=${f#"$1"/}
         if ! nm -D --undefined-only "$f" > "$d/nm" 2>"$d/nm.err"; then
             echo "error: nm cannot read $rel: $(head -n 1 "$d/nm.err")" >&2; n=1; continue
         fi
         awk -v r="$rel" '$1 == "U" { s = $2; sub(/@.*/, "", s); print r, s }' "$d/nm" >> "$d/undef"
-        elf_needed "$f" | awk -v r="$rel" 'NF { print r, $1 }' >> "$d/needed"
+        if ! elf_needed "$f" > "$d/deps"; then n=1; continue; fi
+        awk -v r="$rel" 'NF { print r, $1 }' "$d/deps" >> "$d/needed"
     done < "$d/files"
     if [ $elves -eq 0 ]; then
         echo "error: no ELF files under $1 — nothing to check" >&2; rm -rf -- "$d"; return 1

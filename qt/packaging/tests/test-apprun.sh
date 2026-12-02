@@ -25,6 +25,7 @@ exit 42
 EOF
 chmod +x "$A/usr/bin/obsbot4linux"
 : > "$A/usr/plugins/platforms/libqxcb.so"
+: > "$A/usr/plugins/platforms/libqoffscreen.so"     # bundled, like the real AppImage
 
 # Stubs. FAKE_GLIBC empty => getconf fails (non-glibc host).
 # ldd output comes from $T/ldd-bin (main binary) and $T/ldd-xcb (xcb plugin).
@@ -177,6 +178,15 @@ run OBSBOT_QT_PLATFORM='xcb;offscreen' --
 [ $rc -eq 42 ] && ok "OBSBOT_QT_PLATFORM list also leaves the fallback to Qt" || bad "override list" "rc=$rc err=$err"
 run QT_QPA_PLATFORM='xcb:dpi=96;offscreen' --
 [ $rc -eq 42 ] && ok "a list starting with xcb:options also leaves the fallback to Qt" || bad "xcb:opts list" "rc=$rc err=$err"
+# A list whose other entries have no bundled plugin is no fallback at all.
+run OBSBOT_QT_PLATFORM='xcb;wayland' --
+[ $rc -eq 127 ] && ok "xcb;wayland without a bundled wayland plugin is still checked" || bad "xcb;wayland" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='xcb;' --
+[ $rc -eq 127 ] && ok "'xcb;' (empty second entry) is still checked" || bad "xcb;" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='xcb;xcb:dpi=96' --
+[ $rc -eq 127 ] && ok "a list of only xcb entries is still checked" || bad "xcb;xcb" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='offscreen;xcb' --
+[ $rc -eq 42 ] && ok "offscreen first: xcb never needed" || bad "offscreen;xcb" "rc=$rc err=$err"
 run QT_QPA_PLATFORM='xcb:dpi=96' --
 [ $rc -eq 127 ] && ok "xcb with options is still checked" || bad "xcb options" "rc=$rc err=$err"
 run QT_QPA_PLATFORM='xcbfoo' --
@@ -192,7 +202,7 @@ EOF
 run --
 if [ $rc -eq 127 ] && [[ $err == *"libpulse.so.0 lacks PULSE_1"* ]] && [[ $err == *"sudo apt install libpulse0"* ]] &&
    [[ $err == *"libstdc++.so.6 lacks GLIBCXX_3.4.33"* ]] && [[ $err == *"sudo pacman -S gcc-libs"* ]] &&
-   [[ $err == *"Update the package that provides it"* ]]; then
+   [[ $err == *"It needs a newer version"* ]]; then
     ok "too-old PulseAudio / libstdc++ name the package to update"
 else bad "too-old guidance" "rc=$rc err=$err"; fi
 
@@ -203,8 +213,22 @@ $A/usr/bin/obsbot4linux: /lib/x86_64-linux-gnu/libresolv.so.2: version \`GLIBC_2
 	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0)
 EOF
 run --
-[ $rc -eq 127 ] && [[ $err == *"glibc is too old"* ]] && [[ $err != *"Update the package"* ]] &&
+[ $rc -eq 127 ] && [[ $err == *"glibc is too old"* ]] && [[ $err != *"It needs a newer version"* ]] &&
     ok "libresolv's GLIBC tag gets the glibc advice" || bad "libresolv glibc advice" "rc=$rc err=$err"
+# The rule is the tag, not a list of library names: a table of real shapes.
+for lib in libcrypt.so.1 ld64.so.2 libnss_files.so.2 libmvec.so.1 libc_malloc_debug.so.0; do
+    clean_ldd
+    printf '%s: /lib/%s: version `GLIBC_2.41'"'"' not found (required by %s)\n' "$A/usr/bin/obsbot4linux" "$lib" "$A/usr/bin/obsbot4linux" > "$T/ldd-bin"
+    run --
+    [ $rc -eq 127 ] && [[ $err == *"glibc is too old"* ]] && [[ $err != *"It needs a newer version"* ]] &&
+        ok "$lib + GLIBC tag gets the glibc advice" || bad "$lib glibc advice" "rc=$rc err=$err"
+done
+clean_ldd
+printf '%s: /lib/libfoo.so.1: version `FOO_2'"'"' not found (required by %s)\n' "$A/usr/bin/obsbot4linux" "$A/usr/bin/obsbot4linux" > "$T/ldd-bin"
+run --
+[ $rc -eq 127 ] && [[ $err == *"It needs a newer version"* ]] && [[ $err == *"pacman -F libfoo.so.1"* ]] &&
+    [ "$(grep -c 'the package that provides it' <<< "$err")" -le 1 ] &&
+    ok "an unknown library's too-old message gives lookup commands once" || bad "unknown too-old" "rc=$rc err=$err"
 
 echo "# $pass passed, $fail failed"
 [ $fail -eq 0 ]

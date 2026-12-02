@@ -84,7 +84,7 @@ glibc_tags() {
     # Here-strings, not pipes: grep -q exiting early must not SIGPIPE printf
     # into a false "no section" under pipefail.
     if ! grep -q '^Version needs section' <<< "$out"; then
-        dyn=$(LC_ALL=C "$READELF" -d -W -- "$1" 2>&1) || { echo "error: $READELF -d failed on $1" >&2; return 2; }
+        dyn=$(LC_ALL=C "$READELF" -d -W -- "$1" 2>&1) || { echo "error: $READELF -d failed on $1: ${dyn%%$'\n'*}" >&2; return 2; }
         if grep -q '(VERNEED)' <<< "$dyn"; then return 3; fi
     fi
     printf '%s\n' "$out" | awk '
@@ -102,6 +102,12 @@ overall_file=""
 failures=()
 nfiles=0
 
+# File list first (DIR/ so a symlinked DIR is followed), so a find failure is seen.
+LIST=$(mktemp) || exit 2
+if ! find "$DIR/" -type f -print0 > "$LIST.u" || ! sort -z "$LIST.u" > "$LIST"; then
+    echo "error: cannot list $DIR" >&2; rm -f -- "$LIST" "$LIST.u"; exit 2
+fi
+rm -f -- "$LIST.u"
 while IFS= read -r -d '' f; do
     is_elf "$f" || continue
     nfiles=$((nfiles + 1))
@@ -143,7 +149,14 @@ while IFS= read -r -d '' f; do
         overall_file=$rel
     fi
     unset fmax ftag
-done < <(find "$DIR" -type f -print0 | sort -z)
+done < "$LIST"
+rm -f -- "$LIST"
+
+# Nothing scanned is not a pass: the build embeds --print-max in AppRun's gate.
+if [ $nfiles -eq 0 ]; then
+    echo "error: no ELF files under $DIR — nothing to check" >&2
+    exit 2
+fi
 
 if [ ${#failures[@]} -gt 0 ]; then
     echo "glibc ceiling check FAILED (ceilings: $(ceilings_desc)) — these bundled files need newer runtime libraries:" >&2

@@ -178,6 +178,27 @@ so "$A/lib/libvendor.so.1" libvendor.so.1 "$A/usr/lib/libogg.so.0"
 prune_orphans "$A" >/dev/null
 [ -e "$A/usr/lib/libogg.so.0" ] && ok "an ELF outside usr/ keeps what it needs" || bad "outside-usr root" "$(ls "$A/usr/lib")"
 
+# A symlinked AppDir is scanned through the link (roots found, nothing wrongly removed).
+fresh_appdir linked
+so "$A/usr/lib/libogg.so.0" libogg.so.0
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c" "$A/usr/lib/libogg.so.0"
+ln -s "AppDir.linked" "$T/AppDir.link"
+prune_orphans "$T/AppDir.link" >/dev/null 2>&1
+[ -e "$A/usr/lib/libogg.so.0" ] && ok "a symlinked AppDir keeps what its binary needs" || bad "symlinked AppDir prune" "$(ls "$A/usr/lib")"
+# No ELF found at all: refuse, rather than remove every candidate.
+mkdir -p "$T/AppDir.noroots/usr/lib"; so "$T/AppDir.noroots/usr/lib/libogg.so.0" libogg.so.0
+if prune_orphans "$T/AppDir.noroots" >/dev/null 2>"$T/err"; then
+    [ -e "$T/AppDir.noroots/usr/lib/libogg.so.0" ] && bad "no-roots prune must fail" || bad "no-roots prune removed everything"
+else grep -q 'found no ELF files' "$T/err" && ok "prune with no root ELF refuses instead of removing everything" || bad "no-roots message" "$(cat "$T/err")"; fi
+# A root readelf cannot read stops pruning (its needs are unknown).
+fresh_appdir badroot
+so "$A/usr/lib/libogg.so.0" libogg.so.0
+printf '\177ELF-truncated' > "$A/usr/lib/libbroken.so.1"
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c"
+if prune_orphans "$A" >/dev/null 2>"$T/err"; then bad "unreadable root must stop pruning" "$(ls "$A/usr/lib")"
+else [ -e "$A/usr/lib/libogg.so.0" ] && grep -q 'readelf cannot read' "$T/err" &&
+    ok "an unreadable root ELF stops pruning, nothing removed" || bad "unreadable root" "$(cat "$T/err"); $(ls "$A/usr/lib")"; fi
+
 # --- host-library symbols (GLib does not version its symbols) ---------------------
 # Fake build-host GLib exporting an old and a new function; bundled "Qt" calls both,
 # references a third weakly, and gets a fourth from a bundled library.

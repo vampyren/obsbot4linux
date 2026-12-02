@@ -61,8 +61,19 @@ if [ $rc -eq 1 ] && [[ $err == *"liblow.so.1: requires"* ]] && [[ $err == *"sub/
 else bad "every offending file is listed" "rc=$rc err=$err"; fi
 
 # 5. Non-ELF files are ignored.
+cp "$T/nonelf/readme.txt" "$T/low/readme.txt"
+run "$T/low" 2.39
+[ $rc -eq 0 ] && [[ $err == *"OK: 1 ELF files"* ]] && ok "non-ELF files ignored" || bad "non-ELF files ignored" "rc=$rc out=$out err=$err"
+rm -f "$T/low/readme.txt"
+# ...but a tree with no ELF at all is an error: --print-max would print 0 and
+# AppRun's glibc gate would never fire.
 run "$T/nonelf" 2.39 --print-max
-[ $rc -eq 0 ] && [ "$out" = 0 ] && ok "non-ELF files ignored" || bad "non-ELF files ignored" "rc=$rc out=$out err=$err"
+[ $rc -eq 2 ] && [ -z "$out" ] && [[ $err == *"no ELF files"* ]] && ok "no ELF files at all is an error, not 'OK, max 0'" ||
+    bad "zero ELF files" "rc=$rc out=$out err=$err"
+# A symlink to the directory is followed.
+ln -s low "$T/low-link"
+run "$T/low-link" 2.39
+[ $rc -eq 0 ] && [[ $err == *"OK: 1 ELF files"* ]] && ok "a symlinked directory is scanned" || bad "symlinked dir" "rc=$rc err=$err"
 
 # 6. A real high requirement (free_sized is GLIBC_2.43) — only where the host
 #    toolchain can produce one; the stub cases below cover the logic regardless.

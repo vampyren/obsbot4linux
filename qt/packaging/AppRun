@@ -96,16 +96,16 @@ $(pkg_hint "$lib")
     for line in $(printf '%s\n' "$out" | sed -n "s/.*: \([^:]*\): version \`\([^']*\)' not found (required by \(.*\))\$/\1|\2|\3/p" | sort -u); do
         lib=${line%%|*}; rest=${line#*|}; tag=${rest%%|*}; by=${rest#*|}
         by=$(readlink -f -- "$by" 2>/dev/null || printf '%s' "$by")
-        case ${lib##*/}:$tag in
-            libc.so*:GLIBC_*|libm.so*:GLIBC_*|ld-linux*:GLIBC_*|libpthread.so*:GLIBC_*|libdl.so*:GLIBC_*|librt.so*:GLIBC_*|\
-            libresolv.so*:GLIBC_*|libutil.so*:GLIBC_*|libanl.so*:GLIBC_*|libnsl.so*:GLIBC_*|libmvec.so*:GLIBC_*|\
-            libBrokenLocale.so*:GLIBC_*|libthread_db.so*:GLIBC_*|libc_malloc_debug.so*:GLIBC_*)
+        # Only glibc defines GLIBC_<number> version tags, whichever of its
+        # libraries reports it (libc, libm, libresolv, ld-linux, ...).
+        case $tag in
+            GLIBC_[0-9]*)
                 entry="  This system's glibc is too old: ${by#"$HERE"/} needs $tag.
   glibc cannot be installed separately: use a newer release of your distribution,
   or build from source (see docs/INSTALL.md)." ;;
             *)
                 entry="  System library too old: ${lib##*/} lacks $tag (needed by ${by#"$HERE"/})
-  Update the package that provides it (a newer distribution release may be needed):
+  It needs a newer version (a newer distribution release may be needed):
 $(pkg_hint "${lib##*/}")" ;;
         esac
         case $report in *"$entry"*) continue ;; esac
@@ -144,21 +144,39 @@ preflight() {
     fi
 }
 
+# xcb_without_fallback SPEC: true when the Qt platform list SPEC ("a;b:opt;...")
+# names xcb and no other entry has its platform plugin in this AppImage — then a
+# broken xcb plugin means no window at all. With a bundled fallback (e.g.
+# "xcb;offscreen") Qt moves on by itself, so refusing would be wrong.
+xcb_without_fallback() {
+    has_xcb=0; fallback=0
+    old_ifs=$IFS; IFS=';'
+    set -f; names=''
+    for e in $1; do names="$names ${e%%:*}"; done
+    set +f; IFS=$old_ifs
+    for n in $names; do
+        case $n in
+            xcb) has_xcb=1 ;;
+            wayland) for p in "$HERE"/usr/plugins/platforms/libqwayland-*.so; do [ -f "$p" ] && fallback=1; done ;;
+            *) [ -f "$HERE/usr/plugins/platforms/libq$n.so" ] && fallback=1 ;;
+        esac
+    done
+    [ $has_xcb = 1 ] && [ $fallback = 0 ]
+}
+
 # Check the xcb platform plugin's libraries only for a plain launch — no
 # arguments, the double-click case — where the platform follows main.cpp's
 # environment rule: inside the AppImage, unset or wayland* QT_QPA_PLATFORM becomes
 # xcb, and OBSBOT_QT_PLATFORM overrides it. With arguments (--self-test, --help,
 # Qt's -platform, ...) this one check is skipped rather than re-parsing them: Qt
-# still reports a missing xcb library itself. Only when xcb is the SOLE platform
-# ("xcb" or "xcb:options"): for a list such as "xcb;offscreen" Qt falls back by
-# itself, so refusing would be wrong.
+# still reports a missing xcb library itself.
 check_xcb=0
 if [ $# -eq 0 ]; then
     if [ -n "${OBSBOT_QT_PLATFORM:-}" ]; then plat=$OBSBOT_QT_PLATFORM
     else
         case ${QT_QPA_PLATFORM:-} in ''|*wayland*) plat=xcb ;; *) plat=$QT_QPA_PLATFORM ;; esac
     fi
-    case $plat in *';'*) ;; xcb|xcb:*) check_xcb=1 ;; esac
+    if xcb_without_fallback "$plat"; then check_xcb=1; fi
 fi
 
 [ "${OBSBOT4LINUX_SKIP_PREFLIGHT:-0}" = 1 ] || preflight
