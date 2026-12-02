@@ -28,10 +28,15 @@ qt/packaging/floor/make-floor.sh DEST DEB_DIR    # offline, from kept .deb files
   rebuild can run offline: pass that folder as `DEB_DIR` (copy it out first).
 - Refuses to overwrite an existing `DEST/rootfs`.
 
-The online path installs the newest 24.04 updates of each package. Versions only
-move forward within 24.04 (security and bug fixes), so a newer floor is still a
-valid minimum. The check prints the GLib, PulseAudio and C++ runtime versions it
-ran against, so every release log records them.
+**Limit: the floor carries 24.04's updates, not the original release.** Both the
+existing floor and the online path install the newest 24.04 update of each
+package (for example GLib `2.80.0-6ubuntu3.10`, libstdc++ `14.2.0-4ubuntu2~24.04.1`).
+A bundled file that needs something only an update added would pass here and
+fail on a 24.04 or Mint 22 system that has not installed its updates. The glibc
+and C++ runtime version ceilings (`check-glibc-ceiling.sh`) do not depend on the
+floor and still hold. Stable-release updates rarely add functions, but this is
+a gap, not a guarantee. The check prints the GLib, PulseAudio and C++ runtime
+versions it ran against, so every release log records them.
 
 Verified 2026-12-02: an offline rebuild from the kept `.deb` files gave the same
 199 installed packages and versions as the original floor, and the release

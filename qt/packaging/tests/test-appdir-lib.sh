@@ -197,6 +197,17 @@ if prune_orphans "$A" >/dev/null 2>"$T/err"; then bad "unreadable root must stop
 else [ -e "$A/usr/lib/libogg.so.0" ] && grep -q 'readelf cannot read' "$T/err" &&
     ok "an unreadable root ELF stops pruning, nothing removed" || bad "unreadable root" "$(cat "$T/err"); $(ls "$A/usr/lib")"; fi
 
+# Unreadable files and failing searches stop the build instead of being skipped.
+fresh_appdir unreadable
+so "$A/usr/lib/libogg.so.0" libogg.so.0; chmod 000 "$A/usr/lib/libogg.so.0"
+if elf_files "$A" "$T/list" 2>"$T/err"; then bad "unreadable file must fail elf_files"
+else grep -q 'cannot read usr/lib/libogg.so.0' "$T/err" && ok "an unreadable file is an error, not 'not ELF'" || bad "unreadable message" "$(cat "$T/err")"; fi
+chmod 644 "$A/usr/lib/libogg.so.0"
+mkdir -p "$A/usr/plugins/locked"; so "$A/usr/plugins/locked/libglib-2.0.so.0" libglib-2.0.so.0; chmod 000 "$A/usr/plugins/locked"
+if remove_host_provided "$A" >/dev/null 2>"$T/err"; then bad "a failed search must fail remove_host_provided"
+else grep -q 'cannot search' "$T/err" && ok "a failed search for host libraries is an error, not 'none left'" || bad "search failure message" "$(cat "$T/err")"; fi
+chmod 755 "$A/usr/plugins/locked"
+
 # --- AppRun hook guard + install ---------------------------------------------------
 fresh_appdir hooks
 ln -s usr/bin/obsbot4linux "$A/AppRun"

@@ -220,9 +220,57 @@ mkdir -p "$T/AppDir.noexe/usr/lib"
 run --no-launch "$FLOOR" 2.39 "$T/AppDir.noexe"
 [ $rc -eq 2 ] && [[ $out == *"usr/bin/obsbot4linux not found"* ]] && ok "an AppDir without the executable is an error" || bad "no exe" "rc=$rc $out"
 
+# --- the launch step, with a stand-in app that opens a real X window ------------
 # The launch step: no AppRun here, so no window — it must fail, not pass.
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"loader check OK"* ]] && [[ $out == *"did not open its window"* ]] &&
     ok "the launch step fails when no window appears" || bad "launch without window" "rc=$rc $out"
+
+cat > "$S/win.c" <<'EOF2'
+#include <X11/Xlib.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+int base_fn(void);
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--self-test") == 0) return SELFTEST_RC;
+    Display *d = XOpenDisplay(0);
+    if (!d) return 2;
+    Window w = XCreateSimpleWindow(d, DefaultRootWindow(d), 0, 0, 400, 300, 0, 0, 0);
+    XStoreName(d, w, "OBSBOT fixture");
+    XMapWindow(d, w);
+    XFlush(d);
+#ifdef MAP_DATA                              /* keep a bundled data file mapped, as Qt does with fonts */
+    int fd = open("/mnt/usr/share/fixture.dat", O_RDONLY);
+    if (fd < 0 || mmap(0, 4096, PROT_READ, MAP_PRIVATE, fd, 0) == MAP_FAILED) return 2;
+#endif
+    sleep(LIFETIME);
+    return base_fn();
+}
+EOF2
+pkg-config --exists x11 || { echo "cannot find X11 development files"; exit 2; }
+# win_appdir NAME CFLAGS...: the base AppDir, its executable replaced by the window app.
+win_appdir() {
+    local name=$1; shift
+    base_appdir "$name"
+    cc_ -o "$A/usr/bin/obsbot4linux" "$S/win.c" "$@" -Wl,-rpath,'$ORIGIN/../lib' "$A/usr/lib/libbase.so.1" $(pkg-config --libs x11)
+    printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/obsbot4linux" "$@"\n' > "$A/AppRun"; chmod +x "$A/AppRun"
+}
+win_appdir live -DLIFETIME=60 -DSELFTEST_RC=3
+FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"launch OK: main window shown; the app mapped 2 bundled files (0 plugins)"* ]] &&
+    ok "a window that stays open passes the launch step" || bad "launch ok" "rc=$rc $out"
+win_appdir dies -DLIFETIME=1 -DSELFTEST_RC=3
+FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"exited within 4 seconds of showing its window"* ]] &&
+    ok "an app that dies soon after its window appears fails" || bad "launch then crash" "rc=$rc $out"
+win_appdir data -DLIFETIME=60 -DSELFTEST_RC=3 -DMAP_DATA
+mkdir -p "$A/usr/share"; head -c 4096 /dev/zero > "$A/usr/share/fixture.dat"
+FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && ok "a bundled data file the app maps is not mistaken for unchecked code" || bad "mapped data file" "rc=$rc $out"
+win_appdir selftest -DLIFETIME=60 -DSELFTEST_RC=0
+FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"--self-test exited 0, expected 3"* ]] && ok "an unexpected --self-test result fails" || bad "self-test result" "rc=$rc $out"
 
 done_

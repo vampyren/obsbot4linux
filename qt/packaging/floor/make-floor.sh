@@ -60,6 +60,7 @@ finish_setup() {
 if [ -n "$DEBS" ]; then
     files=()
     for f in "$DEBS"/*.deb; do
+        [ -f "$f" ] || continue             # no match: the pattern itself
         n=${f##*/}; n=${n%%_*}; skip=0
         for s in "${SKIP[@]}"; do [ "$n" = "$s" ] && skip=1; done
         [ $skip -eq 1 ] || files+=("/srv/${f##*/}")

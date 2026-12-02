@@ -166,9 +166,15 @@ On a normal desktop this needs no extra setup; it bundles Qt + the SDK and prune
 host GL/X11 libraries so the target's own drivers are used. A release build also
 needs an Ubuntu 24.04 test system for its final check (`OBSBOT_FLOOR_ROOT`); for
 a build just for yourself, `OBSBOT_SKIP_FLOOR_CHECK=1 qt/packaging/build-appimage.sh`
-skips that check and names the result `…-UNCHECKED.AppImage`. It also needs the
-OBSBOT SDK drop the release ships (see `qt/packaging/README.md`, "Which SDK"),
-and details and options (e.g. `WITH_WAYLAND=1`) are there too.
+skips that check and names the result `…-UNCHECKED.AppImage`.
+
+The AppImage build accepts **only the SDK the releases ship**: the January 2026
+drop, whose `libdev.so.1.0.3` it checks by SHA-256. It looks for that drop in
+`sdk/old/libdev_v2.1.0_8/` (or wherever `OBSBOT_SDK_ROOT` points) and stops
+with an error for any other SDK, including the newer May 2026 drop OBSBOT
+currently distributes under the same `libdev_v2.1.0_8` name. Without the
+January drop, build and run from source as in the sections above. Details and
+options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
 
 ---
 

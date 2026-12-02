@@ -109,6 +109,8 @@ if ! find "$DIR/" -type f -print0 > "$LIST.u" || ! sort -z "$LIST.u" > "$LIST"; 
 fi
 rm -f -- "$LIST.u"
 while IFS= read -r -d '' f; do
+    # Unreadable is not "not ELF": skipping it would leave its needs unchecked.
+    [ -r "$f" ] || { echo "error: cannot read ${f#"$DIR"/}" >&2; rm -f -- "$LIST"; exit 2; }
     is_elf "$f" || continue
     nfiles=$((nfiles + 1))
     rel=${f#"$DIR"/}

@@ -70,6 +70,11 @@ rm -f "$T/low/readme.txt"
 run "$T/nonelf" 2.39 --print-max
 [ $rc -eq 2 ] && [ -z "$out" ] && [[ $err == *"no ELF files"* ]] && ok "no ELF files at all is an error, not 'OK, max 0'" ||
     bad "zero ELF files" "rc=$rc out=$out err=$err"
+# An unreadable file is an error, not "not ELF" (its needs would go unchecked).
+mkdir -p "$T/locked"; cp "$T/low/liblow.so.1" "$T/locked/"; chmod 000 "$T/locked/liblow.so.1"
+run "$T/locked" 2.39
+[ $rc -eq 2 ] && [[ $err == *"cannot read liblow.so.1"* ]] && ok "an unreadable file is an error" || bad "unreadable file" "rc=$rc err=$err"
+chmod 644 "$T/locked/liblow.so.1"
 # A symlink to the directory is followed.
 ln -s low "$T/low-link"
 run "$T/low-link" 2.39

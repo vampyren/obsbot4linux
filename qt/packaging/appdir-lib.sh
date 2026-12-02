@@ -103,11 +103,15 @@ host_provided_files() {
 # remove_host_provided APPDIR: delete the HOST_PROVIDED_LIBS copies, wherever
 # they are in the AppDir, then verify none is left.
 remove_host_provided() {
-    local f left
+    local f left list
+    list=$(mktemp) || return 1
+    # Into a file first, so a find failure is seen rather than read as "none".
+    host_provided_files "$1" > "$list" || { echo "error: cannot search $1 for host-provided libraries" >&2; rm -f -- "$list"; return 1; }
     while IFS= read -r -d '' f; do
         rm -f -- "$f" && echo "   removed ${f#"$1"/}"
-    done < <(host_provided_files "$1")
-    left=$(host_provided_files "$1" | tr '\0' ' ')
+    done < "$list"
+    host_provided_files "$1" > "$list" || { echo "error: cannot search $1 for host-provided libraries" >&2; rm -f -- "$list"; return 1; }
+    left=$(tr '\0' ' ' < "$list"); rm -f -- "$list"
     if [ -n "$left" ]; then echo "error: host-provided libraries still bundled: $left" >&2; return 1; fi
 }
 
@@ -126,7 +130,11 @@ elf_files() {
     local f
     : > "$2" || return 1
     find "$1/" -type f -print0 > "$2.all" || { echo "error: cannot list $1" >&2; rm -f -- "$2.all"; return 1; }
-    while IFS= read -r -d '' f; do is_elf "$f" && printf '%s\0' "$f" >> "$2"; done < "$2.all"
+    while IFS= read -r -d '' f; do
+        # Unreadable is not "not ELF": it would drop the file from every check.
+        [ -r "$f" ] || { echo "error: cannot read ${f#"$1"/}" >&2; rm -f -- "$2.all"; return 1; }
+        is_elf "$f" && printf '%s\0' "$f" >> "$2"
+    done < "$2.all"
     rm -f -- "$2.all"
 }
 

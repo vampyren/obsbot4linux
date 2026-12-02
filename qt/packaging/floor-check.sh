@@ -173,9 +173,14 @@ while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ] && kill -0 $APP 2>/dev/null; do
     [ -n "$win" ] || { sleep 0.5; i=$((i+1)); }
 done
 if [ -n "$win" ]; then
-    sleep 4                             # let QML finish loading
-    awk '{ print $6 }' /proc/$APP/maps | grep '^/' | sort -u > /srv/maps
     echo "$win" > /srv/window
+    sleep 4                             # let QML finish loading
+    # Still running, and its memory map read while it is.
+    if kill -0 $APP 2>/dev/null && awk '{ print $6 }' /proc/$APP/maps > /srv/maps.all && kill -0 $APP 2>/dev/null; then
+        grep '^/' /srv/maps.all | sort -u > /srv/maps
+    else
+        echo dead > /srv/died
+    fi
 fi
 kill $APP 2>/dev/null; wait $APP 2>/dev/null
 QT_QPA_PLATFORM=offscreen /mnt/AppRun --self-test > /srv/selftest.log 2>&1
@@ -194,11 +199,19 @@ if [ ! -s "$O/window" ]; then
     tail -n 15 "$O/app.log" 2>/dev/null | sed 's/^/    /' >&2
     fail "the app did not open its window on Ubuntu $FLOOR_VERSION"
 fi
+if [ -e "$O/died" ]; then
+    echo "  the app exited within 4 seconds of showing its window; its output:" >&2
+    tail -n 15 "$O/app.log" 2>/dev/null | sed 's/^/    /' >&2
+    fail "the app did not keep running on Ubuntu $FLOOR_VERSION"
+fi
+grep -qx "/mnt/$EXE_REL" "$O/maps" 2>/dev/null ||
+    fail "the running app's memory map does not show /mnt/$EXE_REL: cannot tell what it loaded"
 bad=0
 nloaded=0 nplug=0
 while IFS= read -r p; do
     case $p in /mnt/*) ;; *) continue ;; esac
     rel=$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null) || continue
+    [ -f "$rel" ] && ! is_elf "$rel" && continue   # data files Qt maps (fonts, translations): not loaded code
     rel=${rel#"$APPDIR"/}
     nloaded=$((nloaded + 1))
     [ "${role[$rel]:-}" = plugin ] && nplug=$((nplug + 1))
