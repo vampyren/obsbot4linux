@@ -42,12 +42,21 @@ This AppImage bundles OBSBOT's proprietary `libdev.so` SDK for out-of-the-box co
 1. Feature branch approved by hardware testing → merge `--no-ff` into `main`
    with `Closes #N` lines; push.
 2. Tag: `git tag -a vX.Y.Z -m "OBSBOT4Linux vX.Y.Z — headline"`; push the tag.
-3. Verify `dist/OBSBOT4Linux-x86_64.AppImage` is built FROM the merged commit
-   (check the packed version string: `strings -e l` on the extracted binary)
-   and passes `--self-test`. The build log must show `glibc ceiling check OK`
-   and `>> SDK library: libdev.so.1.0.3 (approved, …)`. The script pins the
-   approved SDK (the January build, decision 2026-09-06; see
-   `docs/dev/SDK_REDROP_2026-05.md`) and fails on anything else.
+3. Build from the merged commit, with the floor check:
+   `OBSBOT_FLOOR_ROOT=<floor>/rootfs qt/packaging/build-appimage.sh`
+   (the floor: `qt/packaging/floor/README.md`). Verify that
+   `dist/OBSBOT4Linux-x86_64.AppImage` was built FROM the merged commit (check
+   the packed version string: `strings -e l` on the extracted binary) and that
+   the build log shows:
+   - `>> SDK library: libdev.so.1.0.3 (approved, sha256 8c8bc23559e21cd5…)`: the
+     script pins the approved SDK (the January build, decision 2026-09-06; see
+     `docs/dev/SDK_REDROP_2026-05.md` §9), reads it from
+     `sdk/old/libdev_v2.1.0_8/` and fails on anything else;
+   - `glibc ceiling check OK`;
+   - `>> loader check OK`, `>> launch OK` and `>> floor check OK` (the AppImage
+     loaded and opened its window on Ubuntu 24.04; `--self-test` ran there).
+   A file named `…-UNCHECKED.AppImage` did not pass the floor check: never
+   publish it. Record the AppImage's SHA-256 (`sha256sum`) for the release notes.
 4. `gh release create vX.Y.Z dist/OBSBOT4Linux-x86_64.AppImage` with the title
    and body per the template above.
 5. Delete the feature branch (local + remote).

@@ -52,12 +52,38 @@ system's GPU/OpenGL, X11/xcb, GLib and PulseAudio client libraries (all present
 on any KDE or GNOME desktop; it runs on Wayland via XWayland). Nothing is
 installed system-wide.
 
-If something it needs is missing or too old, it says so before starting, with
-the package to install; launched from a file manager, it also shows a desktop
-notification if `notify-send` (libnotify) is installed. (The X11/xcb libraries are checked this way for a plain launch
-without arguments on the default xcb platform. With arguments, a missing xcb
-library shows up as Qt's generic "could not load the Qt platform plugin xcb"
-error instead; `QT_DEBUG_PLUGINS=1` names the missing library.) To skip that check: `OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage`.
+**Changed in v0.3.2 (#15).** The v0.3.1 AppImage did not start on Ubuntu 24.04
+(`version 'GLIBC_2.43' not found (required by …/libglib-2.0.so.0)`): it bundled
+the build machine's GLib, which needed glibc 2.43. Now:
+- the minimum is **glibc 2.39** (Ubuntu 24.04 / Mint 22); every release build is
+  checked on an Ubuntu 24.04 system before it is published;
+- **GLib** and the **PulseAudio client library** (`libpulse`) come from your
+  system, like the graphics drivers, instead of being bundled.
+
+**If something is missing or too old**, the AppImage says so before starting,
+instead of failing with a loader error. For example, on Ubuntu without the
+PulseAudio client library:
+
+```text
+OBSBOT4Linux cannot start on this system.
+
+  Missing system library: libpulse.so.0
+    Arch / CachyOS / Manjaro:  sudo pacman -S libpulse
+    Debian / Ubuntu / Mint:    sudo apt install libpulse0
+    Fedora:                    sudo dnf install pulseaudio-libs
+  Fix the problems above, then start OBSBOT4Linux again.
+
+To skip this check: OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage
+```
+
+A too-old glibc gets the same heading with "This AppImage needs glibc 2.39 or
+newer"; a library that is present but too old is named with the version it
+lacks. Launched from a file manager, it also shows a desktop notification if
+`notify-send` (libnotify) is installed. It exits with status 127 either way.
+(The X11/xcb libraries are checked this way for a plain launch without
+arguments on the default xcb platform. With arguments, a missing xcb library
+shows up as Qt's generic "could not load the Qt platform plugin xcb" error
+instead; `QT_DEBUG_PLUGINS=1` names the missing library.)
 
 **FUSE note:** AppImages mount via FUSE2. If your distro only ships FUSE3 and you
 get a mount error, either install FUSE2 (`sudo pacman -S fuse2` on Arch) or run:
@@ -137,8 +163,12 @@ qt/packaging/build-appimage.sh        # → dist/OBSBOT4Linux-x86_64.AppImage
 ```
 
 On a normal desktop this needs no extra setup; it bundles Qt + the SDK and prunes
-host GL/X11 libraries so the target's own drivers are used. See
-`qt/packaging/README.md` for details and options (e.g. `WITH_WAYLAND=1`).
+host GL/X11 libraries so the target's own drivers are used. A release build also
+needs an Ubuntu 24.04 test system for its final check (`OBSBOT_FLOOR_ROOT`); for
+a build just for yourself, `OBSBOT_SKIP_FLOOR_CHECK=1 qt/packaging/build-appimage.sh`
+skips that check and names the result `…-UNCHECKED.AppImage`. It also needs the
+OBSBOT SDK drop the release ships (see `qt/packaging/README.md`, "Which SDK"),
+and details and options (e.g. `WITH_WAYLAND=1`) are there too.
 
 ---
 

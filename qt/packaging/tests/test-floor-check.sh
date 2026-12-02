@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Tests for qt/packaging/floor-check.sh (issue #15).
+#
+#   test-floor-check.sh --unit    the trace parser and file roles; needs nothing
+#   test-floor-check.sh --floor   the real check, against compiled fixture AppDirs,
+#                                 inside the Ubuntu 24.04 floor named by
+#                                 OBSBOT_FLOOR_ROOT; exits 77 (skipped) without it
+#
+# The --floor fixtures are real ELF files compiled with the host C compiler
+# (against the host's newer GLib/glibc), so each failure is the one Ubuntu
+# 24.04's own loader reports for a real binary.
+set -uo pipefail
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+CHECK=${FLOOR_CHECK:-"$HERE/../floor-check.sh"}
+CC=${CC:-cc}
+T=$(mktemp -d)
+trap 'rm -rf -- "$T"' EXIT
+pass=0; fail=0
+ok()  { pass=$((pass + 1)); echo "ok   - $1"; }
+bad() { fail=$((fail + 1)); echo "FAIL - $1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
+done_() { echo "# $pass passed, $fail failed"; [ $fail -eq 0 ]; exit; }
+
+case ${1:-} in
+--unit)
+    # shellcheck source=../floor-lib.sh
+    . "$(dirname -- "$CHECK")/floor-lib.sh"
+    tab=$'\t'
+    # trace OUT_TEXT ERR_TEXT STATUS: run the parser; sets rc, paths, why.
+    trace() {
+        printf '%s' "$1" > "$T/o"; printf '%s' "$2" > "$T/e"
+        parse_loader_trace "$T/o" "$T/e" "$3" "$T/p" 2> "$T/why"; rc=$?
+        paths=$(cat "$T/p"); why=$(cat "$T/why")
+    }
+    good="${tab}linux-vdso.so.1 (0x00007ffd1)
+${tab}libQt6Core.so.6 => /mnt/usr/bin/../lib/libQt6Core.so.6 (0x0000700000000000)
+${tab}libglib-2.0.so.0 => /lib/x86_64-linux-gnu/libglib-2.0.so.0 (0x0000700000001000)
+${tab}/mnt/usr/plugins/x/libqx.so (0x0000700000002000)
+${tab}/lib64/ld-linux-x86-64.so.2 (0x0000700000003000)
+"
+    trace "$good" '' 0
+    [ $rc -eq 0 ] && [ "$paths" = "/mnt/usr/bin/../lib/libQt6Core.so.6
+/lib/x86_64-linux-gnu/libglib-2.0.so.0
+/mnt/usr/plugins/x/libqx.so
+/lib64/ld-linux-x86-64.so.2" ] && ok "a clean trace passes and lists every loaded object" || bad "clean trace" "rc=$rc paths=$paths why=$why"
+    trace "$good" "undefined symbol: g_resources_has_children${tab}(/mnt/usr/plugins/x/libqx.so)" 0
+    [ $rc -ne 0 ] && [[ $why == *g_resources_has_children* ]] && ok "an undefined symbol on stderr fails (exit status is 0)" || bad "undefined symbol" "rc=$rc why=$why"
+    trace "$good" "/mnt/usr/bin/obsbot4linux: /lib/x86_64-linux-gnu/libpulse.so.0: version \`PULSE_1' not found (required by /mnt/x)" 0
+    [ $rc -ne 0 ] && [[ $why == *PULSE_1* ]] && ok "a missing symbol version fails" || bad "missing version" "rc=$rc why=$why"
+    trace "${good}${tab}libnotthere.so.7 => not found
+" '' 0
+    [ $rc -ne 0 ] && [[ $why == *"libnotthere.so.7 => not found"* ]] && ok "a missing library fails" || bad "not found" "rc=$rc why=$why"
+    trace "$good" '' 127
+    [ $rc -ne 0 ] && [[ $why == *"status 127"* ]] && ok "a non-zero loader exit fails" || bad "exit status" "rc=$rc why=$why"
+    trace '' '' 0
+    [ $rc -ne 0 ] && [[ $why == *"no objects"* ]] && ok "an empty trace fails" || bad "empty trace" "rc=$rc why=$why"
+    trace "${good}${tab}statically linked
+" '' 0
+    [ $rc -ne 0 ] && ok "an unrecognised line fails (default-deny)" || bad "unknown line" "rc=$rc"
+    trace "${tab}libx.so => /mnt/usr/lib/lib x.so (0x1000)
+" '' 0
+    [ $rc -ne 0 ] && ok "a path with a space is not taken as a resolved object" || bad "space path" "rc=$rc paths=$paths"
+    trace "${tab}libQt6Core.so.6 => /mnt/usr/lib/libQt6Core.so.6 (0x1000)" '' 0
+    [ $rc -eq 0 ] && [ "$paths" = /mnt/usr/lib/libQt6Core.so.6 ] && ok "a last line without a newline is read" || bad "no final newline" "rc=$rc paths=$paths"
+
+    roles=''
+    for r in usr/bin/obsbot4linux usr/bin/other usr/plugins/a/libq.so usr/qml/QtQuick/libp.so usr/lib/libx.so.1 \
+             usr/lib/sub/liby.so lib/libz.so usr/share/libw.so 'usr/plugins/a/lib q.so' usr/plugins/a/lib:q.so \
+             "usr/plugins/a/lib${tab}q.so" $'usr/plugins/a/lib\nq.so'; do
+        roles+="$(floor_role "$r") "
+    done
+    [ "$roles" = "exe unknown plugin plugin library library unknown unknown unsafe unsafe unsafe unsafe " ] &&
+        ok "file roles: exe, plugins, libraries; unknown places and unsafe names refused" || bad "roles" "$roles"
+    sys=''
+    for p in /lib/x86_64-linux-gnu/libc.so.6 /lib64/ld-linux-x86-64.so.2 /usr/lib/x86_64-linux-gnu/libGL.so.1 /usr/lib64/x /srv/libq.so /tmp/x /mnt/usr/lib/x; do
+        floor_system_path "$p" && sys+=y || sys+=n
+    done
+    [ "$sys" = yyyynnn ] && ok "system library locations recognised, others not" || bad "system paths" "$sys"
+    done_ ;;
+--floor) ;;
+*) echo "usage: test-floor-check.sh --unit | --floor" >&2; exit 2 ;;
+esac
+
+FLOOR=${OBSBOT_FLOOR_ROOT:-}
+if [ -z "$FLOOR" ] || [ ! -d "$FLOOR" ]; then
+    echo "SKIP: set OBSBOT_FLOOR_ROOT to an Ubuntu 24.04 floor (qt/packaging/floor/README.md)"; exit 77
+fi
+command -v bwrap >/dev/null || { echo "SKIP: bwrap not installed"; exit 77; }
+
+S="$T/src"; mkdir -p "$S"
+cat > "$S/main.c" <<'EOF'
+int base_fn(void);
+int main(void) { return base_fn(); }
+EOF
+echo 'int base_fn(void) { return 0; }' > "$S/base.c"
+cat > "$S/qok.c" <<'EOF'
+#include <glib.h>
+int base_fn(void);
+int qok(void) { return g_str_has_prefix("ab", "a") + base_fn(); }
+EOF
+cat > "$S/qnewglib.c" <<'EOF'
+#include <gio/gio.h>
+int qnew(void) { return g_resources_has_children("/x"); }   /* GLib 2.84; the floor has 2.80 */
+EOF
+cat > "$S/qnewc.c" <<'EOF'
+#include <stddef.h>
+void free_sized(void *, size_t);                             /* GLIBC_2.43; the floor has 2.39 */
+void qnewc(void *p) { free_sized(p, 4); }
+EOF
+echo 'int x(void) { return 0; }' > "$S/x.c"
+cat > "$S/fakepulse.c" <<'EOF'
+const char *pa_get_library_version(void) { return "99"; }
+EOF
+printf 'PULSE_1 { global: pa_get_library_version; local: *; };\n' > "$S/pulse.map"
+cat > "$S/qpulse.c" <<'EOF'
+const char *pa_get_library_version(void);
+const char *qpulse(void) { return pa_get_library_version(); }
+EOF
+cat > "$S/needsctx.c" <<'EOF'
+int ctx_sym(void);                                           /* defined by the plugin that loads it */
+int needsctx(void) { return ctx_sym(); }
+EOF
+cat > "$S/qctx.c" <<'EOF'
+int needsctx(void);
+int ctx_sym(void) { return 1; }
+int qctx(void) { return needsctx(); }
+EOF
+GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0) || { echo "cannot find GLib development files"; exit 2; }
+cc_() { "$CC" "$@" || { echo "cannot compile fixture: $*"; exit 2; }; }
+L="$T/link"; mkdir -p "$L"
+cc_ -shared -fPIC -o "$L/libpulse.so.0" -Wl,-soname,libpulse.so.0 -Wl,--version-script="$S/pulse.map" "$S/fakepulse.c"
+cc_ -shared -fPIC -o "$L/libnotthere.so.7" -Wl,-soname,libnotthere.so.7 "$S/x.c"
+cc_ -shared -fPIC -o "$L/libneedsctx.so.1" -Wl,-soname,libneedsctx.so.1 "$S/needsctx.c"
+PLUG_RP='-Wl,-rpath,$ORIGIN/../../lib'
+
+# base_appdir NAME: executable + one bundled library + one good plugin.
+base_appdir() {
+    A="$T/AppDir.$1"; mkdir -p "$A/usr/bin" "$A/usr/lib" "$A/usr/plugins/ok"
+    cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 "$S/base.c"
+    cc_ -o "$A/usr/bin/obsbot4linux" "$S/main.c" -Wl,-rpath,'$ORIGIN/../lib' "$A/usr/lib/libbase.so.1"
+    cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqok.so" "$S/qok.c" $PLUG_RP "$A/usr/lib/libbase.so.1" $GLIB_FLAGS
+}
+run() { out=$("$CHECK" "$@" 2>&1); rc=$?; }
+
+base_appdir ok
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"executable + 1 plugins"* ]] && [[ $out == *"1 bundled libraries covered (0 "* ]] &&
+    ok "a compatible AppDir passes" || bad "compatible AppDir" "rc=$rc $out"
+ln -s "AppDir.ok" "$T/AppDir.link"
+run --no-launch "$FLOOR" 2.39 "$T/AppDir.link"
+[ $rc -eq 0 ] && ok "an AppDir given through a symlink is checked" || bad "symlinked AppDir" "rc=$rc $out"
+
+base_appdir newglib
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqnew.so" "$S/qnewglib.c" $GLIB_FLAGS
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqnew.so:"* ]] && [[ $out == *"undefined symbol: g_resources_has_children"* ]] &&
+    ok "a plugin needing a newer GLib function fails, naming file and symbol" || bad "newer GLib symbol" "rc=$rc $out"
+
+base_appdir pulse
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqpulse.so" "$S/qpulse.c" "$L/libpulse.so.0"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqpulse.so:"* ]] && [[ $out == *"PULSE_1"* ]] &&
+    ok "a plugin needing a newer PulseAudio symbol version fails" || bad "PULSE_1" "rc=$rc $out"
+
+base_appdir newc
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqnewc.so" "$S/qnewc.c"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"GLIBC_2.43"* ]] && [[ $out == *"libqnewc.so"* ]] &&
+    ok "a plugin needing glibc 2.43 fails" || bad "GLIBC_2.43" "rc=$rc $out"
+
+base_appdir missing
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqmiss.so" "$S/x.c" "$L/libnotthere.so.7"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"libnotthere.so.7 => not found"* ]] && ok "a plugin needing a missing library fails" || bad "missing library" "rc=$rc $out"
+
+base_appdir space
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libq new.so" "$S/qnewc.c"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libq new.so: path has whitespace"* ]] &&
+    ok "a plugin path with a space is refused by name, not skipped" || bad "space in path" "rc=$rc $out"
+
+base_appdir context
+cp "$L/libneedsctx.so.1" "$A/usr/lib/"
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqctx.so" "$S/qctx.c" $PLUG_RP "$A/usr/lib/libneedsctx.so.1"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"2 bundled libraries covered (0 "* ]] &&
+    ok "a library whose symbol its plugin provides passes (checked in the plugin's context)" || bad "plugin context" "rc=$rc $out"
+
+base_appdir stray
+cp "$L/libnotthere.so.7" "$A/usr/lib/libstray.so.7"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"1 that nothing bundled loads, checked on their own: libstray.so.7"* ]] &&
+    ok "a library nothing loads is checked on its own and reported" || bad "stray ok" "rc=$rc $out"
+cp "$L/libneedsctx.so.1" "$A/usr/lib/"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"libneedsctx.so.1 (loaded by nothing bundled):"* ]] && [[ $out == *"ctx_sym"* ]] &&
+    ok "...and fails when it does not load on its own" || bad "stray failing" "rc=$rc $out"
+
+base_appdir unknown
+mkdir -p "$A/usr/share/x"; cp "$L/libnotthere.so.7" "$A/usr/share/x/"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"usr/share/x/libnotthere.so.7: ELF outside"* ]] && ok "an ELF with no known loading context fails" || bad "unknown place" "rc=$rc $out"
+
+base_appdir exebad
+cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 "$S/base.c" "$S/qnewc.c"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"executable does not load"* ]] && [[ $out == *"GLIBC_2.43"* ]] && [[ $out != *"libqok.so:"* ]] &&
+    ok "an executable that does not load fails once, before the plugins" || bad "executable fails" "rc=$rc $out"
+
+A="$T/AppDir.ok"
+run --no-launch "$FLOOR" 2.40 "$A"
+[ $rc -eq 2 ] && [[ $out == *"the floor has glibc 2.39, but the AppImage targets glibc 2.40"* ]] && ok "a floor with another glibc is refused" || bad "glibc mismatch" "rc=$rc $out"
+run --no-launch / 2.39 "$A"
+[ $rc -eq 2 ] && [[ $out == *"expected 'ubuntu 24.04'"* ]] && ok "a system that is not Ubuntu 24.04 is refused" || bad "wrong floor" "rc=$rc $out"
+run --no-launch "$T/nonexistent" 2.39 "$A"
+[ $rc -eq 2 ] && [[ $out == *"floor system not found"* ]] && ok "a missing floor is an error" || bad "missing floor" "rc=$rc $out"
+run "$FLOOR" 2.39
+[ $rc -eq 2 ] && [[ $out == *usage* ]] && ok "missing arguments: usage, exit 2" || bad "usage" "rc=$rc $out"
+mkdir -p "$T/AppDir.noexe/usr/lib"
+run --no-launch "$FLOOR" 2.39 "$T/AppDir.noexe"
+[ $rc -eq 2 ] && [[ $out == *"usr/bin/obsbot4linux not found"* ]] && ok "an AppDir without the executable is an error" || bad "no exe" "rc=$rc $out"
+
+# The launch step: no AppRun here, so no window — it must fail, not pass.
+FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"loader check OK"* ]] && [[ $out == *"did not open its window"* ]] &&
+    ok "the launch step fails when no window appears" || bad "launch without window" "rc=$rc $out"
+
+done_

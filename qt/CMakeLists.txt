@@ -5,7 +5,7 @@
 # script also exports LD_LIBRARY_PATH as a belt-and-braces fallback.
 cmake_minimum_required(VERSION 3.21)
 
-project(obsbot4linux VERSION 0.3.1 LANGUAGES CXX)
+project(obsbot4linux VERSION 0.3.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -124,6 +124,13 @@ if(BUILD_TESTS)
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-apprun.sh)
     add_test(NAME appimage_appdir_lib
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-appdir-lib.sh)
+    add_test(NAME appimage_floor_parse
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --unit)
     set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight appimage_appdir_lib
-                         PROPERTIES TIMEOUT 60)
+                         appimage_floor_parse PROPERTIES TIMEOUT 60)
+    # The loader check itself, against Ubuntu 24.04: runs only when
+    # OBSBOT_FLOOR_ROOT names a floor system (packaging/floor/README.md), else SKIPPED.
+    add_test(NAME appimage_floor_loader
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --floor)
+    set_tests_properties(appimage_floor_loader PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
 endif()

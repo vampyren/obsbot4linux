@@ -169,14 +169,10 @@ rm -f "$APPDIR"/usr/lib/libxcb*.so*        "$APPDIR"/usr/lib/libX11*.so* \
 # GLib and the PulseAudio client come from the user's system (issue #15; the
 # reasons are in appdir-lib.sh), then whatever only they pulled in goes too.
 echo ">> using host GLib + PulseAudio client: removing the bundled copies"
-HOST_EXPORTS="$BUILD/host-provided.exports"
-record_host_exports "$APPDIR" "$HOST_EXPORTS"
 remove_host_provided "$APPDIR"
 prune_orphans "$APPDIR"
-# What the payload calls in those host libraries must exist in the oldest
-# supported host's copies (GLib 2.80 / PulseAudio 16.1, Ubuntu 24.04).
-check_host_symbols "$APPDIR" "$HOST_EXPORTS" "$HERE/host-abi/ubuntu-24.04.symbols" ||
-    { echo "error: bundled payload needs host-library symbols the oldest supported host lacks — build stopped" >&2; exit 1; }
+# Whether what remains works with the oldest supported host's GLib and
+# PulseAudio is proven at the end, by the floor check.
 
 # Exactly one OBSBOT SDK library may ship, and it must be the one the binary links.
 assert_single_sdk "$APPDIR" "$SDK_SONAME"
@@ -201,7 +197,27 @@ install_apprun "$APPDIR" "$HERE/AppRun" "$GLIBC_REQUIRED"
 echo ">> AppRun installed (gate: glibc >= $GLIBC_REQUIRED)"
 
 # --- build the AppImage from the pruned AppDir ------------------------------
-rm -f "$OUT"
-ARCH=x86_64 "$TOOLS/appimagetool" "$APPDIR" "$OUT"
-chmod +x "$OUT"
-echo ">> done: $OUT"
+# It keeps the name UNCHECKED until the floor check passes.
+UNCHECKED="$DIST/OBSBOT4Linux-x86_64-UNCHECKED.AppImage"
+rm -f "$OUT" "$UNCHECKED"
+ARCH=x86_64 "$TOOLS/appimagetool" "$APPDIR" "$UNCHECKED"
+chmod +x "$UNCHECKED"
+
+# --- floor check: the finished AppImage on the oldest supported system -------
+# Ubuntu $GLIBC_CEILING-era system (Ubuntu 24.04): its own loader must load the
+# executable and every plugin, and the app must open its window there
+# (floor-check.sh; how to make the floor: floor/README.md).
+if [ -n "${OBSBOT_FLOOR_ROOT:-}" ]; then
+    "$HERE/floor-check.sh" "$OBSBOT_FLOOR_ROOT" "$GLIBC_CEILING" "$UNCHECKED" ||
+        { echo "error: floor check failed — $UNCHECKED is not releasable" >&2; exit 1; }
+    mv -f "$UNCHECKED" "$OUT"
+    echo ">> done: $OUT"
+elif [ "${OBSBOT_SKIP_FLOOR_CHECK:-}" = 1 ]; then
+    echo ">> WARNING: floor check skipped (OBSBOT_SKIP_FLOOR_CHECK=1)."
+    echo ">> done: $UNCHECKED — a development build, NOT for release"
+else
+    echo "error: OBSBOT_FLOOR_ROOT is not set: the floor check cannot run (qt/packaging/floor/README.md)." >&2
+    echo "       For a development build, set OBSBOT_SKIP_FLOOR_CHECK=1 instead." >&2
+    echo "       Built, unchecked: $UNCHECKED" >&2
+    exit 1
+fi

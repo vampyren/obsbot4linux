@@ -13,10 +13,14 @@ Mint 22 and later; any rolling distro).
 ## Build it (one command, on a real desktop)
 
 ```sh
-qt/packaging/build-appimage.sh
+OBSBOT_FLOOR_ROOT=/path/to/floor-ubuntu-24.04/rootfs qt/packaging/build-appimage.sh   # release build
+OBSBOT_SKIP_FLOOR_CHECK=1 qt/packaging/build-appimage.sh                              # development build
 ```
 
-Output: `dist/OBSBOT4Linux-x86_64.AppImage`. Then:
+Output: `dist/OBSBOT4Linux-x86_64.AppImage` once the floor check (below) passes.
+A development build skips that check and is named
+`dist/OBSBOT4Linux-x86_64-UNCHECKED.AppImage`, so it cannot be mistaken for a
+release; with neither variable set the build stops before the check. Then:
 
 ```sh
 chmod +x dist/OBSBOT4Linux-x86_64.AppImage
@@ -27,15 +31,22 @@ dist/OBSBOT4Linux-x86_64.AppImage --self-test
 The script: builds Release → installs into an `AppDir` → bundles the SDK library
 the binary links → runs `linuxdeploy` + the Qt plugin (which auto-scans `qml/` for
 the QML modules to include) → prunes host-provided libraries → checks the glibc
-ceiling → installs `AppRun` → emits the AppImage. It downloads `linuxdeploy`,
+ceiling → installs `AppRun` → emits the AppImage → runs the floor check on it. It downloads `linuxdeploy`,
 `linuxdeploy-plugin-qt` and `appimagetool` into `qt/packaging/tools/` on first run.
 
 **Which SDK:** only the approved build ships — currently the January 2026
-`libdev.so.1.0.3`, pinned by name and SHA-256 (`APPROVED_SDK_*` in the script),
-read from `sdk/old/libdev_v2.1.0_8/` by default (`OBSBOT_SDK_ROOT` points
-elsewhere). The build fails if that file is missing or different, if the binary
-links another SDK library, or if any other `libdev.so*` ends up in the AppDir.
-Adopting a different SDK means changing those two pinned lines on purpose.
+`libdev.so.1.0.3` (decision 2026-09-06, `docs/dev/SDK_REDROP_2026-05.md` §9),
+pinned by name and SHA-256 (`APPROVED_SDK_SONAME` / `APPROVED_SDK_SHA256` in the
+script). It is read from `sdk/old/libdev_v2.1.0_8/linux/x86_64-release/` by
+default, because `sdk/libdev_v2.1.0_8/` now holds the unapproved May re-release;
+`OBSBOT_SDK_ROOT` can point at another copy of the same drop. The build fails
+before compiling if the file is missing or its SHA-256 differs, and later if the
+binary links another SDK library or any other `libdev.so*` ends up anywhere in
+the AppDir. The log shows `>> SDK library: libdev.so.1.0.3 (approved, sha256
+8c8bc23559e21cd5…)`. The copy inside the AppImage has a different SHA-256
+(`f7ef6d6f…`): linuxdeploy strips its debug information and appends `$ORIGIN` to
+its library search path; the code is the approved build's. Adopting a different
+SDK means changing those two pinned lines on purpose.
 
 ### Runtime ceilings and host libraries (issue #15)
 Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script) and
@@ -56,10 +67,42 @@ Libraries only those pulled in are dropped too, once nothing else bundled needs
 them. These steps live in `appdir-lib.sh` (lists and reasons at the top).
 
 GLib does not version its symbols, so the glibc check cannot see a GLib function
-that is too new. The build therefore also checks every symbol the payload takes
-from those host libraries against the oldest supported host's copies —
-`host-abi/ubuntu-24.04.symbols` (GLib 2.80, PulseAudio 16.1), regenerated with
-`host-abi/make-reference.sh ROOTFS LABEL OUTFILE` — and fails, naming the file and symbol, otherwise.
+that is too new; the floor check below can.
+
+### Floor check: the finished AppImage on Ubuntu 24.04
+`floor-check.sh FLOOR_ROOTFS 2.39 APPIMAGE` unpacks the AppImage and runs it on
+the oldest supported system — an unpacked Ubuntu 24.04 (glibc 2.39, GLib 2.80,
+PulseAudio 16.1, GCC 14 C++ runtime) — inside bubblewrap: read-only, no network,
+no root, none of the build machine's libraries. The build runs it on the final
+file and fails if any step fails:
+
+1. The floor really is Ubuntu 24.04 with glibc 2.39.
+2. Ubuntu's own loader, with eager binding (every symbol resolved up front),
+   loads the executable, then each of the plugins (`usr/plugins`, `usr/qml`) in
+   the context the app gives it: the executable's libraries plus the plugin and
+   its own dependencies. A missing library, symbol or symbol version fails,
+   naming the file — whatever its cause: a newer GLib function, a newer
+   PulseAudio symbol version, a prebuilt component built elsewhere. Every bundled
+   library must be loaded by one of those runs; a library nothing loads (today 5
+   left over from libraries the system provides) is checked on its own and
+   listed. An ELF anywhere else, or a path with whitespace or `:`, fails.
+3. The real `AppRun` (with its pre-check) opens the main window on a virtual
+   display; every bundled file the running app maps must be one step 2 checked,
+   Qt must report no bundled plugin it failed to load, and `--self-test` must end
+   with "no camera" (exit 3).
+
+On the v0.3.1 AppImage it fails at step 2 with exactly the #15 error
+(`GLIBC_2.43` needed by the bundled GLib). It takes about 20 seconds.
+
+**The floor system** is made by `floor/make-floor.sh DEST [DEB_DIR]` from the
+official Ubuntu Base 24.04.5 image (SHA-256 pinned) plus `floor/packages.txt`;
+see [`floor/README.md`](floor/README.md). It lives outside the repository.
+
+To repeat the check on any AppImage:
+
+```sh
+qt/packaging/floor-check.sh /path/to/floor-ubuntu-24.04/rootfs 2.39 OBSBOT4Linux-x86_64.AppImage
+```
 
 ### Startup pre-check (`AppRun`)
 `AppRun` is a small POSIX shell script. Before starting the app it checks,
@@ -70,8 +113,11 @@ Missing or too-old libraries produce a clear message with install or update comm
 when it is installed and there is no terminal) and exit 127. Anything it cannot determine (non-glibc host, no `ldd`)
 falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.
 
-Tests: `ctest` runs `tests/test-glibc-ceiling.sh`, `tests/test-apprun.sh` and
-`tests/test-appdir-lib.sh`.
+Tests: `ctest` runs `tests/test-glibc-ceiling.sh`, `tests/test-apprun.sh`,
+`tests/test-appdir-lib.sh` and `tests/test-floor-check.sh --unit`. The floor
+check's own fixture tests (`tests/test-floor-check.sh --floor`, ctest
+`appimage_floor_loader`) need a floor: set `OBSBOT_FLOOR_ROOT`, otherwise ctest
+reports them as skipped.
 
 ### Requirements on the build machine
 - `cmake`, a C++ compiler, and **Qt 6 dev** (`qmake` on PATH).
@@ -124,6 +170,6 @@ distro's own runtime + the `libxcb-cursor0` package). On a real KDE/GNOME deskto
 you don't need any of that.
 
 The build host may run a newer glibc than 2.39 (it is Ubuntu 26.04 today); the
-ceiling check is what keeps the AppImage within 2.39.
+ceiling check and the floor check are what keep the AppImage within 2.39.
 
 A Flatpak manifest can be added later if Flathub distribution is wanted.

@@ -47,6 +47,13 @@ chmod +x OBSBOT4Linux-x86_64.AppImage
 ./OBSBOT4Linux-x86_64.AppImage
 ```
 
+**Since v0.3.2** the AppImage runs on Ubuntu 24.04 / Linux Mint 22 and newer.
+v0.3.1 did not start there: a library it bundled needed glibc 2.43 (#15). The
+AppImage now needs glibc 2.39 or newer and uses your system's GLib and
+PulseAudio client libraries, which every desktop has. If something it needs is
+missing or too old, it says so before starting and names the package to
+install. Details: [docs/INSTALL.md](docs/INSTALL.md#2-prebuilt-appimage-easiest).
+
 > **⚠️ Note on the AppImage & the OBSBOT SDK.** For "download-and-run" convenience,
 > the prebuilt AppImage is self-contained and **bundles OBSBOT's proprietary
 > `libdev.so` SDK** so it works out of the box. That SDK is OBSBOT's property — it
