@@ -119,15 +119,33 @@ while IFS= read -r -d '' f; do
     esac
 done < "$LIST"
 [ "${role[$EXE_REL]:-}" = exe ] || die "$EXE_REL is not an ELF executable"
-# A library named by a path (anything with a '/', e.g. "lib/x/libm.so.6" or
-# "../../lib/libm.so.6") resolves against the working directory, so it works
-# only when started from one place. Refused for every bundled file, before
-# any run: whatever a run's working directory happens to resolve.
+# Library lookups that depend on the working directory work only when the app
+# is started from one place: a needed library named by a relative path
+# ("lib/x/libm.so.6", "../../lib/libm.so.6"), or a search path (RPATH/RUNPATH)
+# entry that is relative or empty (empty means the current directory). Refused
+# for every bundled file before any run, whatever a run's own directory would
+# resolve. A needed library named by an absolute path is refused too: it is
+# the build machine's path. ($ORIGIN, the file's own directory, is fine.)
 for rel in "${!role[@]}"; do
-    needed=$(elf_needed "$APPDIR/$rel") || die "cannot read the library list of $rel"
+    dyn=$(LC_ALL=C readelf -dW "$APPDIR/$rel" 2>&1) || die "cannot read the dynamic section of $rel"
     while IFS= read -r n; do
-        case $n in */*) echo "  $rel: needs a library by a path, which depends on the working directory: $n" >&2; problems=1 ;; esac
-    done <<< "$needed"
+        case $n in
+            '$ORIGIN'/*|'${ORIGIN}'/*) ;;
+            /*) echo "  $rel: needs a library by the absolute path $n (a build-machine path)" >&2; problems=1 ;;
+            */*) echo "  $rel: needs a library by a relative path, which depends on the working directory: $n" >&2; problems=1 ;;
+        esac
+    done < <(sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' <<< "$dyn")
+    while IFS= read -r sp; do
+        IFS=: read -r -a entries <<< "$sp:"     # the extra ':' keeps a trailing empty entry
+        unset 'entries[${#entries[@]}-1]'
+        for e in "${entries[@]}"; do
+            case $e in
+                /*|'$ORIGIN'|'$ORIGIN'/*|'${ORIGIN}'|'${ORIGIN}'/*) ;;
+                '') echo "  $rel: library search path ($sp) has an empty entry, which means the working directory" >&2; problems=1 ;;
+                *) echo "  $rel: library search path has the relative entry '$e', which depends on the working directory" >&2; problems=1 ;;
+            esac
+        done
+    done < <(sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\].*/\2/p' <<< "$dyn")
 done
 [ $problems -eq 0 ] || fail "bundled files the loader check refuses (above)"
 
@@ -228,13 +246,15 @@ mkdir -p /tmp/home /tmp/run && chmod 700 /tmp/run
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run DISPLAY=:99
 Xvfb :99 -screen 0 1600x1100x24 -nolisten tcp > /srv/xvfb.log 2>&1 &
 XV=$!
-# Ready when it answers, not when its socket appears (that comes first). Each
-# attempt is bounded too: a display can accept a connection and never reply.
+# Ready when it answers, not when its socket appears (that comes first): up
+# to 10 seconds in all, each attempt bounded too (a display can accept a
+# connection and never reply).
 ready() { timeout -k 1 2 xwininfo -root > /dev/null 2>&1; }
-i=0; while ! ready && [ $i -lt 20 ]; do sleep 0.25; i=$((i+1)); done
-if ! ready; then
-    echo no > /srv/xvfb-not-ready; kill $XV 2>/dev/null; exit 0
-fi
+end=$(( $(date +%s) + 10 ))
+until ready; do
+    [ "$(date +%s)" -lt "$end" ] || { echo no > /srv/xvfb-not-ready; kill $XV 2>/dev/null; exit 0; }
+    sleep 0.25
+done
 QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
 # Running, not exited and not a zombie waiting to be reaped.
@@ -242,8 +262,8 @@ alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -
 win=''; i=0; gone=0
 while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ]; do
     alive || { gone=1; break; }
-    for id in $(xwininfo -root -tree 2>/dev/null | awk '/"OBSBOT/ { print $1 }'); do
-        info=$(xwininfo -id "$id" 2>/dev/null)
+    for id in $(timeout -k 1 2 xwininfo -root -tree 2>/dev/null | awk '/"OBSBOT/ { print $1 }'); do
+        info=$(timeout -k 1 2 xwininfo -id "$id" 2>/dev/null)
         w=$(printf '%s\n' "$info" | awk '/Width:/ { print $2 }')
         if printf '%s\n' "$info" | grep -q IsViewable && [ "${w:-0}" -gt 200 ]; then win=$id; break; fi
     done

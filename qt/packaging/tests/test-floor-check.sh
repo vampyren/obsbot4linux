@@ -273,7 +273,7 @@ cc_ -shared -fPIC -O2 -o "$PR/late.so" "$(dirname -- "$CHECK")/floor/late-load.c
 PROBE_ENV=(LD_PRELOAD=/srv/late.so FLOOR_PLUGIN=/mnt/usr/plugins/ok/libqok.so FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux)
 in_floor() {
     out=$(bwrap --unshare-all --die-with-parent --clearenv --ro-bind "$FLOOR" / --dev /dev --proc /proc \
-        --tmpfs /tmp --ro-bind "$A" /mnt --bind "$PR" /srv --chdir /srv --setenv PATH /usr/bin:/bin \
+        --tmpfs /tmp --ro-bind "$A" /mnt --bind "$PR" /srv --dir /tmp/cwd --chdir /tmp/cwd --setenv PATH /usr/bin:/bin \
         timeout -k 5 60 env "${PROBE_ENV[@]}" "$@" 2>&1); rc=$?
 }
 rm -f "$PR/result"; in_floor /bin/echo helper-ran
@@ -289,6 +289,12 @@ rm -f "$PR/result"; in_floor /bin/echo helper-ran
 rm -f "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
 [ $rc -eq 2 ] && [[ $out == *"must all be set"* ]] && [ ! -e "$PR/result" ] &&
     ok "with incomplete settings, the app stops with a setup error" || bad "probe app, incomplete" "rc=$rc out=$out"
+LONG=/mnt/$(printf 'x%.0s' $(seq 1 4100))
+PROBE_ENV=(LD_PRELOAD=/srv/late.so "FLOOR_PLUGIN=$LONG" FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux)
+rm -f "$PR/result"; in_floor /bin/echo helper-ran
+[ $rc -eq 0 ] && [ "$out" = helper-ran ] && ok "with a too-long setting, a program other than the app still runs normally" || bad "probe helper, too long" "rc=$rc out=$out"
+rm -f "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
+[ $rc -eq 2 ] && [[ $out == *"too long"* ]] && ok "with a too-long setting, the app stops with a setup error" || bad "probe app, too long" "rc=$rc out=$out"
 PROBE_ENV=(LD_PRELOAD=/srv/late.so FLOOR_PLUGIN=/mnt/usr/plugins/ok/libqok.so FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux)
 rm -f "$PR/result"; in_floor /mnt/usr/bin/obsbot4linux
 [ $rc -eq 0 ] && [ "$(tail -n 1 "$PR/result")" = OK ] && grep -qx 'LOADED /mnt/usr/plugins/ok/libqok.so' "$PR/result" &&
@@ -308,7 +314,7 @@ cc_ -o "$A/usr/bin/obsbot4linux" "$S/main.c" -Wl,--no-as-needed -Wl,-rpath,'$ORI
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" "$L/rel/libm.so.6"
 readelf -d "$A/usr/plugins/ok/libqrel.so" | grep -qF '[lib/x86_64-linux-gnu/libm.so.6]' || { echo "error: relative-path fixture has no relative NEEDED"; exit 2; }
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so: needs a library by a path"*"lib/x86_64-linux-gnu/libm.so.6"* ]] &&
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so: needs a library by a relative path"*"lib/x86_64-linux-gnu/libm.so.6"* ]] &&
     ok "a plugin needing a library by a relative path fails" || bad "relative path" "rc=$rc $out"
 # The same need written as "../../lib/…": it resolves from the check's own
 # directory and the library is already loaded, so only the static refusal of
@@ -319,8 +325,19 @@ mkdir -p "$L/prel"
 cc_ -shared -fPIC -o "$L/prel/libm.so.6" -Wl,-soname,../../lib/x86_64-linux-gnu/libm.so.6 "$S/x.c"
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" "$L/prel/libm.so.6"
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so: needs a library by a path"*"../../lib/x86_64-linux-gnu/libm.so.6"* ]] &&
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so: needs a library by a relative path"*"../../lib/x86_64-linux-gnu/libm.so.6"* ]] &&
     ok "a plugin needing a library by a parent-relative path fails, named" || bad "parent-relative path" "rc=$rc $out"
+# Search paths: a relative or empty entry depends on the working directory;
+# $ORIGIN-based and absolute entries do not.
+base_appdir runpath
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'lib::$ORIGIN/../../lib'
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"libqrp.so: library search path has the relative entry 'lib'"* ]] && [[ $out == *"libqrp.so: library search path (lib::"*"has an empty entry"* ]] &&
+    ok "a relative or empty library search path entry fails, named" || bad "relative runpath" "rc=$rc $out"
+base_appdir runpathok
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'/opt/vendor/lib:$ORIGIN/../../lib:$ORIGIN'
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && ok "...absolute and \$ORIGIN search path entries pass" || bad "runpath ok" "rc=$rc $out"
 base_appdir relctl
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" -lm
 run --no-launch "$FLOOR" 2.39 "$A"
@@ -446,5 +463,24 @@ win_appdir stuck -DLIFETIME=600 -DSELFTEST_RC=3 -DSELFTEST_HANGS -DIGNORE_TERM
 SECONDS=0; FLOOR_LAUNCH_SECONDS=15 FLOOR_SELFTEST_SECONDS=5 run "$FLOOR" 2.39 "$A"; took=$SECONDS
 [ $rc -eq 1 ] && [[ $out == *"--self-test did not finish within 5s"* ]] && [ $took -lt 120 ] &&
     ok "a self-test that never returns, in an app that ignores TERM, ends the check as a failure" || bad "stuck app" "rc=$rc took=${took}s $out"
+
+# --- display start-up, with a stand-in Xvfb ---------------------------------------
+# A copy of the floor made of hard links (no data copied), next to it (same
+# file system); only its Xvfb entry is replaced: unlinked first, so the floor
+# itself is never written.
+TF="$(dirname -- "$FLOOR")/.test-floor.$$"
+cp -al -- "$FLOOR" "$TF" || { echo "error: cannot make a linked copy of the floor at $TF"; rm -rf -- "$TF"; exit 2; }
+trap 'rm -rf -- "$T" "$TF"' EXIT
+ln -- "$FLOOR/usr/bin/Xvfb" "$TF/usr/bin/Xvfb.real"
+stub_xvfb() { rm -f -- "$TF/usr/bin/Xvfb"; printf '#!/bin/sh\n%s\n' "$1" > "$TF/usr/bin/Xvfb"; chmod 755 "$TF/usr/bin/Xvfb"; }
+win_appdir slowx -DLIFETIME=60 -DSELFTEST_RC=3
+stub_xvfb 'sleep 7; exec /usr/bin/Xvfb.real "$@"'
+FLOOR_LAUNCH_SECONDS=15 run "$TF" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"launch OK"* ]] && ok "a display that starts 7 s late is waited for" || bad "slow display" "rc=$rc $out"
+# Silent: a real server on :98, paused once it answers, reached through :99's socket.
+stub_xvfb '/usr/bin/Xvfb.real :98 -nolisten tcp & p=$!; while [ ! -e /tmp/.X11-unix/X98 ]; do sleep 0.05; done; sleep 0.5; kill -STOP $p; ln -s X98 /tmp/.X11-unix/X99; wait $p'
+SECONDS=0; FLOOR_LAUNCH_SECONDS=15 run "$TF" 2.39 "$A"; took=$SECONDS
+[ $rc -eq 2 ] && [[ $out == *"virtual display (Xvfb) did not answer"* ]] && [[ $out != *"window"* ]] && [ $took -lt 40 ] &&
+    ok "a display that accepts connections but never answers stops the launch, as a display problem" || bad "silent display" "rc=$rc took=${took}s $out"
 
 done_

@@ -13,7 +13,8 @@
  * Its settings are read and removed from the environment in its constructor,
  * so processes started later do not inherit them; a process that inherited
  * them anyway and is not $FLOOR_EXE (a helper a library starts) runs normally,
- * as does any process when the settings are incomplete.
+ * as does any process when FLOOR_EXE is missing or does not resolve. The app
+ * itself with FLOOR_PLUGIN or FLOOR_OUT missing or too long stops (exit 2).
  * It needs nothing but libc and defines nothing else, so it changes no library
  * choice the app makes. */
 #define _GNU_SOURCE
@@ -60,9 +61,9 @@ typedef int (*start_fn)(void *, int, char **, void *, void *, void *, void *);
 
 int __libc_start_main(void *main_fn, int argc, char **argv, void *init, void *fini,
                       void *rtld_fini, void *stack_end) {
-    /* First decide whether this process is the app; anything that is not
-     * provably the app (a helper, or settings incomplete) runs normally. In
-     * the app itself that means main() runs and no result is written: the
+    /* First decide whether this process is the app (FLOOR_EXE set, resolving
+     * to this executable); anything else runs normally. Were that the app
+     * itself (FLOOR_EXE broken), main() runs and no result is written: the
      * check then fails ("did not finish"), never passes. */
     char self[4096], want[4096];
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
