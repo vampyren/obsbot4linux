@@ -117,6 +117,14 @@ chmod +x "$T/stub/readelf2"
 READELF="$T/stub/readelf2" run "$T/tagdir" 2.35
 [ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_2.36 (ceiling is 2.35)"* ]] &&
     ok "equal versions: report names the numeric tag" || bad "numeric tag preferred" "rc=$rc err=$err"
+cat > "$T/stub/readelf3" <<'EOF3'
+#!/bin/sh
+printf "Version needs section '.gnu.version_r' contains 1 entry:\n  000000: Version: 1  File: libstdc++.so.6  Cnt: 2\n  0x0010:   Name: CXXABI_TM_1  Flags: none  Version: 3\n  0x0020:   Name: CXXABI_1.3  Flags: none  Version: 2\n"
+EOF3
+chmod +x "$T/stub/readelf3"
+READELF="$T/stub/readelf3" run "$T/tagdir" 2.39 --ceiling CXXABI=1.2
+[ $rc -eq 1 ] && [[ $err == *"libtag.so: requires CXXABI_1.3 (ceiling is 1.2)"* ]] &&
+    ok "equal versions in a C++ family: report names the numeric tag" || bad "CXXABI tie" "rc=$rc err=$err"
 
 # 8. A numeric tag above the ceiling fails; versions compare numerically (2.43 > 2.4).
 stub_run GLIBC_2.43 2.39
