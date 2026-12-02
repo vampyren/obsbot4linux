@@ -129,24 +129,28 @@ run --
 run QT_QPA_PLATFORM=wayland --        # main.cpp steers wayland -> xcb in the AppImage
 [ $rc -eq 127 ] && ok "QT_QPA_PLATFORM=wayland still checks xcb (steered)" || bad "wayland steered to xcb" "rc=$rc"
 
-# 8. ...but not when xcb will not be used: no false refusal.
+# 8. ...but only for a plain launch: any argument, or a non-xcb platform in the
+#    environment, skips the xcb check (no false refusal; Qt reports xcb itself).
 run -- --self-test
-[ $rc -eq 42 ] && ok "--self-test (offscreen) skips the xcb check" || bad "--self-test skips xcb" "rc=$rc err=$err"
+[ $rc -eq 42 ] && ok "--self-test skips the xcb check" || bad "--self-test skips xcb" "rc=$rc err=$err"
+run -- --help
+[ $rc -eq 42 ] && ok "--help skips the xcb check" || bad "--help skips xcb" "rc=$rc err=$err"
+run -- -platform offscreen
+[ $rc -eq 42 ] && ok "-platform offscreen skips the xcb check" || bad "-platform offscreen" "rc=$rc err=$err"
+run -- --wait-ms 3000
+[ $rc -eq 42 ] && ok "any argument skips the xcb check (no argument re-parsing)" || bad "args skip xcb" "rc=$rc err=$err"
 run QT_QPA_PLATFORM=offscreen --
 [ $rc -eq 42 ] && ok "QT_QPA_PLATFORM=offscreen skips the xcb check" || bad "offscreen skips xcb" "rc=$rc err=$err"
 run OBSBOT_QT_PLATFORM=wayland --
 [ $rc -eq 42 ] && ok "OBSBOT_QT_PLATFORM=wayland override skips the xcb check" || bad "override skips xcb" "rc=$rc err=$err"
 grep -q libqxcb "$T/ldd-calls" && bad "xcb plugin was inspected under an override" || ok "xcb plugin not inspected under an override"
-
-# 8b. Qt's -platform argument wins over the environment, both spellings.
-run -- -platform offscreen
-[ $rc -eq 42 ] && ok "-platform offscreen skips the xcb check" || bad "-platform offscreen" "rc=$rc err=$err"
-run -- -platform=offscreen          # not a Qt spelling: Qt ignores it and uses xcb
-[ $rc -eq 127 ] && ok "-platform=offscreen (ignored by Qt) still checks xcb" || bad "-platform=offscreen" "rc=$rc err=$err"
-run -- --self-test -platform xcb    # -platform beats --self-test's offscreen
-[ $rc -eq 127 ] && ok "--self-test -platform xcb still checks xcb" || bad "--self-test -platform xcb" "rc=$rc"
-run QT_QPA_PLATFORM=offscreen -- -platform xcb
-[ $rc -eq 127 ] && ok "-platform xcb still checks xcb (beats QT_QPA_PLATFORM)" || bad "-platform xcb" "rc=$rc"
+run OBSBOT_QT_PLATFORM=xcb QT_QPA_PLATFORM=offscreen --
+[ $rc -eq 127 ] && ok "OBSBOT_QT_PLATFORM=xcb beats QT_QPA_PLATFORM" || bad "OBSBOT_QT_PLATFORM=xcb" "rc=$rc"
+# The main binary's own libraries are still checked with arguments.
+printf '\tlibglib-2.0.so.0 => not found\n' > "$T/ldd-bin"
+run -- --self-test
+[ $rc -eq 127 ] && [[ $err == *libglib-2.0.so.0* ]] && ok "binary's libraries are checked even with arguments" || bad "binary check with args" "rc=$rc"
+clean_ldd
 
 # 9. Undeterminable host (getconf fails: not glibc) falls through to a normal launch.
 printf '\tlibglib-2.0.so.0 => not found\n' > "$T/ldd-bin"

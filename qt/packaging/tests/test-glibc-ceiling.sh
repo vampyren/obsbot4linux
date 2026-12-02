@@ -106,7 +106,7 @@ stub_run() { STUB_TAG=$1 READELF="$T/stub/readelf" run "$T/tagdir" "$2" --print-
 stub_run GLIBC_ABI_DT_RELR 2.39
 [ $rc -eq 0 ] && [ "$out" = 2.36 ] && ok "GLIBC_ABI_DT_RELR counts as 2.36 (passes 2.39)" || bad "DT_RELR passes 2.39" "rc=$rc out=$out err=$err"
 stub_run GLIBC_ABI_DT_RELR 2.35
-[ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_2.36"* ]] && ok "GLIBC_ABI_DT_RELR fails at 2.35" || bad "DT_RELR fails 2.35" "rc=$rc err=$err"
+[ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_ABI_DT_RELR (counts as GLIBC 2.36; ceiling is 2.35)"* ]] && ok "GLIBC_ABI_DT_RELR fails at 2.35" || bad "DT_RELR fails 2.35" "rc=$rc err=$err"
 
 # 8. A numeric tag above the ceiling fails; versions compare numerically (2.43 > 2.4).
 stub_run GLIBC_2.43 2.39
@@ -142,6 +142,8 @@ stub_cxx CXXABI_TM_1 "${CXX[@]}"
 [ $rc -eq 0 ] && ok "CXXABI_TM_1 (on every x86_64 libstdc++) passes" || bad "CXXABI_TM_1 passes" "rc=$rc err=$err"
 stub_cxx CXXABI_FLOAT128 "${CXX[@]}"
 [ $rc -eq 0 ] && ok "CXXABI_FLOAT128 passes" || bad "CXXABI_FLOAT128 passes" "rc=$rc err=$err"
+stub_cxx CXXABI_TM_1 --ceiling CXXABI=1.2
+[ $rc -eq 1 ] && [[ $err == *"requires CXXABI_TM_1 (counts as CXXABI 1.3; ceiling is 1.2)"* ]] && ok "report names the real tag, not its mapped version" || bad "real tag in report" "rc=$rc err=$err"
 stub_cxx CXXABI_SOMETHING_NEW "${CXX[@]}"
 [ $rc -eq 1 ] && [[ $err == *"unrecognised tag CXXABI_SOMETHING_NEW"* ]] && ok "unknown non-numeric C++ tag fails closed" || bad "unknown C++ tag fails closed" "rc=$rc err=$err"
 stub_cxx GLIBCXX_3.4.99

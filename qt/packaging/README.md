@@ -54,8 +54,8 @@ them. These steps live in `appdir-lib.sh` (lists and reasons at the top).
 ### Startup pre-check (`AppRun`)
 `AppRun` is a small POSIX shell script. Before starting the app it checks,
 offline: the host glibc against the payload's real requirement (embedded at
-build time), and a loader dry-run (`ldd`) of the binary and — when the app will
-use xcb — the xcb platform plugin. Missing or too-old libraries produce a clear
+build time), and a loader dry-run (`ldd`) of the binary and — for a plain launch
+with no arguments, when the app will use xcb — the xcb platform plugin. Missing or too-old libraries produce a clear
 message with install commands (plus a desktop notification when there is no
 terminal) and exit 127. Anything it cannot determine (non-glibc host, no `ldd`)
 falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.

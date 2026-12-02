@@ -98,7 +98,7 @@ while IFS= read -r -d '' f; do
     nfiles=$((nfiles + 1))
     rel=${f#"$DIR"/}
     tags=$(glibc_tags "$f") || exit 2
-    declare -A fmax=()
+    declare -A fmax=() ftag=()
     while IFS= read -r tag; do
         [ -n "$tag" ] || continue
         fam=$(tag_family "$tag") || continue
@@ -110,18 +110,22 @@ while IFS= read -r -d '' f; do
                 continue
             fi
         fi
-        if [ -z "${fmax[$fam]:-}" ] || version_gt "$ver" "${fmax[$fam]}"; then fmax[$fam]=$ver; fi
+        if [ -z "${fmax[$fam]:-}" ] || version_gt "$ver" "${fmax[$fam]}"; then fmax[$fam]=$ver; ftag[$fam]=$tag; fi
     done <<< "$tags"
     for fam in "${!fmax[@]}"; do
         if version_gt "${fmax[$fam]}" "${CEIL[$fam]}"; then
-            failures+=("$rel: requires ${fam}_${fmax[$fam]} (ceiling is ${CEIL[$fam]})")
+            if [ "${ftag[$fam]}" = "${fam}_${fmax[$fam]}" ]; then
+                failures+=("$rel: requires ${ftag[$fam]} (ceiling is ${CEIL[$fam]})")
+            else
+                failures+=("$rel: requires ${ftag[$fam]} (counts as $fam ${fmax[$fam]}; ceiling is ${CEIL[$fam]})")
+            fi
         fi
     done
     if [ -n "${fmax[GLIBC]:-}" ] && { [ -z "$overall_max" ] || version_gt "${fmax[GLIBC]}" "$overall_max"; }; then
         overall_max=${fmax[GLIBC]}
         overall_file=$rel
     fi
-    unset fmax
+    unset fmax ftag
 done < <(find "$DIR" -type f -print0 | sort -z)
 
 if [ ${#failures[@]} -gt 0 ]; then

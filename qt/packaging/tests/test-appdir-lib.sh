@@ -99,12 +99,34 @@ so "$L/libvorbis.so.0" libvorbis.so.0
 so "$L/libvorbisenc.so.2" libvorbisenc.so.2 "$L/libvorbis.so.0"
 so "$A/usr/plugins/x/libkeep2.so" libkeep2.so "$L/libvorbisenc.so.2"
 "$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c"
-readelf -dW "$L/libmp3lame.so.0" | grep -q 'libmpg123.so.0' || echo "warning: cycle fixture not cyclic"
+readelf -dW "$L/libmp3lame.so.0" | grep -q 'libmpg123.so.0' || bad "cycle fixture is not cyclic (test would prove nothing)"
 out=$(prune_orphans "$A")
 [ ! -e "$L/libmp3lame.so.0" ] && [ ! -e "$L/libmpg123.so.0" ] &&
     ok "candidates that only need each other are removed" || bad "cycle removed" "$out; $(ls "$L")"
 [ -e "$L/libvorbisenc.so.2" ] && [ -e "$L/libvorbis.so.0" ] &&
     ok "chain reached through a kept candidate is kept whole" || bad "chain kept" "$out; $(ls "$L")"
+
+# Two files with one SONAME (a copy, and a symlink to a versioned file): all of
+# them go when unneeded, and none of them acts as a root keeping its deps.
+fresh_appdir dupes
+L="$A/usr/lib"
+so "$L/libFLAC.so.12" libFLAC.so.12
+so "$L/libsndfile.so.1.0.37" libsndfile.so.1 "$L/libFLAC.so.12"
+cp "$L/libsndfile.so.1.0.37" "$L/libsndfile.so.1"
+so "$L/libopus.so.0.10.0" libopus.so.0
+ln -s libopus.so.0.10.0 "$L/libopus.so.0"
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c"
+out=$(prune_orphans "$A")
+left=$(ls -A "$L" | tr '\n' ' ')
+[ -z "$left" ] && ok "every file and symlink of an unneeded SONAME removed, deps too" || bad "duplicate SONAME pruning" "left: $left out: $out"
+fresh_appdir dupes-kept
+L="$A/usr/lib"
+so "$L/libsndfile.so.1.0.37" libsndfile.so.1
+cp "$L/libsndfile.so.1.0.37" "$L/libsndfile.so.1"
+so "$A/usr/plugins/x/libuser.so" libuser.so "$L/libsndfile.so.1"
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c"
+prune_orphans "$A" >/dev/null
+[ -e "$L/libsndfile.so.1" ] && [ -e "$L/libsndfile.so.1.0.37" ] && ok "a needed SONAME keeps all its files" || bad "needed SONAME kept" "$(ls "$L")"
 
 # A failed SDK copy stops bundle_sdk (it runs inside $(...), where set -e does not).
 fresh_appdir copyfail

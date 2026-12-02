@@ -86,42 +86,53 @@ elf_needed() { readelf -dW "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*
 # bundled reaches. Roots are every bundled ELF that is not a candidate; a
 # candidate stays only if a root needs it, directly or through other kept
 # candidates (chains: libpulsecommon -> libsndfile -> libFLAC -> libogg ...).
-# Candidates that only need each other are not reachable, so they go too.
-# Matching is by each file's real SONAME. Reports what it keeps.
+# Candidates that only need each other are unreachable, so they go too.
+# Matching is by each file's real SONAME; every file (and symlink) carrying an
+# unkept SONAME is removed. Reports what it keeps.
 prune_orphans() {
-    local pat f soname changed=1
-    local -A cand=()    # soname -> file, for candidates present
+    local pat f soname changed=1 nl='
+'
+    local -A files=()     # soname -> newline-separated candidate paths
+    local -A is_cand=()   # path -> 1
     for pat in "${ORPHAN_CANDIDATES[@]}"; do
         for f in "$1"/usr/lib/$pat; do
-            if [ -f "$f" ]; then cand[$(elf_soname "$f")]=$f; fi
+            if [ -e "$f" ] || [ -L "$f" ]; then
+                soname=$(elf_soname "$f")
+                files[$soname]="${files[$soname]:-}$f$nl"
+                is_cand[$f]=1
+            fi
         done
     done
-    [ ${#cand[@]} -gt 0 ] || return 0
+    [ ${#files[@]} -gt 0 ] || return 0
     local -A keep=()
-    local -A is_cand=()
-    for soname in "${!cand[@]}"; do is_cand[${cand[$soname]}]=1; done
     while IFS= read -r -d '' f; do
         [ -n "${is_cand[$f]:-}" ] && continue
         while IFS= read -r soname; do
-            if [ -n "$soname" ] && [ -n "${cand[$soname]:-}" ]; then keep[$soname]=1; fi
+            if [ -n "$soname" ] && [ -n "${files[$soname]:-}" ]; then keep[$soname]=1; fi
         done < <(elf_needed "$f")
     done < <(find "$1/usr" -type f \( -name '*.so*' -o -path "$1/usr/bin/*" \) -print0)
-    while [ $changed -eq 1 ]; do          # close over candidates that kept ones need
+    while [ $changed -eq 1 ]; do          # close over what kept candidates need
         changed=0
-        for f in "${!keep[@]}"; do
-            while IFS= read -r soname; do
-                if [ -n "$soname" ] && [ -n "${cand[$soname]:-}" ] && [ -z "${keep[$soname]:-}" ]; then
-                    keep[$soname]=1; changed=1
-                fi
-            done < <(elf_needed "${cand[$f]}")
+        for soname in "${!keep[@]}"; do
+            while IFS= read -r f; do
+                [ -n "$f" ] || continue
+                while IFS= read -r dep; do
+                    if [ -n "$dep" ] && [ -n "${files[$dep]:-}" ] && [ -z "${keep[$dep]:-}" ]; then
+                        keep[$dep]=1; changed=1
+                    fi
+                done < <(elf_needed "$f")
+            done <<< "${files[$soname]}"
         done
     done
-    for soname in $(printf '%s\n' "${!cand[@]}" | sort); do
-        if [ -n "${keep[$soname]:-}" ]; then
-            echo "   keeping ${cand[$soname]##*/} (needed by a bundled library)"
-        else
-            rm -f "${cand[$soname]}"; echo "   removed orphan ${cand[$soname]##*/}"
-        fi
+    for soname in $(printf '%s\n' "${!files[@]}" | sort); do
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            if [ -n "${keep[$soname]:-}" ]; then
+                echo "   keeping ${f##*/} (needed by a bundled library)"
+            else
+                rm -f "$f"; echo "   removed orphan ${f##*/}"
+            fi
+        done <<< "${files[$soname]}"
     done
 }
 
