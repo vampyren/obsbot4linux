@@ -189,6 +189,12 @@ run QT_QPA_PLATFORM='offscreen;xcb' --
 [ $rc -eq 42 ] && ok "offscreen first: xcb never needed" || bad "offscreen;xcb" "rc=$rc err=$err"
 run QT_QPA_PLATFORM='xcb:dpi=96' --
 [ $rc -eq 127 ] && ok "xcb with options is still checked" || bad "xcb options" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='xcb;Offscreen' --
+[ $rc -eq 42 ] && ok "QT_QPA_PLATFORM=xcb;Offscreen: platform names match regardless of case" || bad "xcb;Offscreen" "rc=$rc err=$err"
+run OBSBOT_QT_PLATFORM='XCB;OFFSCREEN' --
+[ $rc -eq 42 ] && ok "OBSBOT_QT_PLATFORM=XCB;OFFSCREEN: same, through the override" || bad "XCB;OFFSCREEN" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='XCB' --
+[ $rc -eq 127 ] && ok "QT_QPA_PLATFORM=XCB alone is still checked" || bad "XCB" "rc=$rc err=$err"
 run QT_QPA_PLATFORM='xcbfoo' --
 [ $rc -eq 42 ] && ok "a platform merely starting with 'xcb' is not xcb" || bad "xcbfoo" "rc=$rc err=$err"
 

@@ -78,19 +78,25 @@ file and fails if any step fails:
 
 1. The floor really is Ubuntu 24.04 with glibc 2.39.
 2. Ubuntu's own loader, with eager binding (every symbol resolved up front),
-   loads the executable, then each of the plugins (`usr/plugins`, `usr/qml`) in
-   the context the app gives it: the executable's libraries plus the plugin and
-   its own dependencies. A missing library, symbol or symbol version fails,
-   naming the file — whatever its cause: a newer GLib function, a newer
-   PulseAudio symbol version, a prebuilt component built elsewhere. Every bundled
-   library must be loaded by one of those runs; a library nothing loads (today 5
-   left over from libraries the system provides) is checked on its own and
+   loads the executable. Then each plugin (`usr/plugins`, `usr/qml`) is opened
+   the way Qt opens it: in the started app, its libraries already loaded and
+   initialised, with `dlopen(RTLD_NOW | RTLD_LOCAL)`. A small probe,
+   [`floor/late-load.c`](floor/late-load.c), compiled at check time (so the
+   check needs a C compiler), does this in place of the app's `main()`, one
+   plugin per run. A missing library, symbol or symbol version fails, naming
+   the file — whatever its cause: a newer GLib function, a newer PulseAudio
+   symbol version, a prebuilt component built elsewhere, or a plugin built
+   against a different copy of a library the app already loaded. Every bundled
+   library must be loaded by one of those runs; a library nothing loads (today
+   5 left over from libraries the system provides) is opened on its own and
    listed. An ELF anywhere else, or a path with whitespace or `:`, fails.
 3. The real `AppRun` (with its pre-check) opens the main window on a virtual
    display and the app is still running 4 seconds later; its memory map must
    show the executable, and every bundled ELF it maps must be one step 2 checked
    (mapped data files such as fonts are skipped); Qt must report no bundled
-   plugin it failed to load; and `--self-test` must end with "no camera" (exit 3).
+   plugin it failed to load; and `--self-test` must end with "no camera" (exit 3)
+   within 60 seconds. The whole launch has a hard time limit, so a stuck app
+   fails the check instead of stalling the build.
 
 On the v0.3.1 AppImage it fails at step 2 with exactly the #15 error
 (`GLIBC_2.43` needed by the bundled GLib). It takes about 20 seconds.

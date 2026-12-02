@@ -147,12 +147,14 @@ preflight() {
 # xcb_without_fallback SPEC: true when the Qt platform list SPEC ("a;b:opt;...")
 # names xcb and no other entry has its platform plugin in this AppImage — then a
 # broken xcb plugin means no window at all. With a bundled fallback (e.g.
-# "xcb;offscreen") Qt moves on by itself, so refusing would be wrong.
+# "xcb;offscreen") Qt moves on by itself, so refusing would be wrong. Qt matches
+# platform names without regard to case ("Offscreen" works), so this does too.
 xcb_without_fallback() {
     has_xcb=0; fallback=0
+    spec=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
     old_ifs=$IFS; IFS=';'
     set -f; names=''
-    for e in $1; do names="$names ${e%%:*}"; done
+    for e in $spec; do names="$names ${e%%:*}"; done
     set +f; IFS=$old_ifs
     for n in $names; do
         case $n in

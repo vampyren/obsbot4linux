@@ -8,11 +8,14 @@
 # floor/README.md). Everything runs inside it with bubblewrap: read-only, no
 # network, no root, no host libraries. The checks:
 #   1. The floor is what it claims: Ubuntu 24.04 with glibc GLIBC_VERSION.
-#   2. Ubuntu's own loader, with eager binding (every symbol resolved up front,
-#      as a strict loader would), loads the executable, and then each plugin in
-#      the context the app gives it (the executable's libraries plus the plugin
-#      and its own dependencies). Any missing library, symbol or symbol version
-#      fails, naming the file. Every bundled library must be reached this way.
+#   2. Ubuntu's own loader, with eager binding (every symbol resolved up front),
+#      loads the executable. Then each plugin is opened the way Qt opens it:
+#      in the started app (its libraries loaded and initialised), with
+#      dlopen(RTLD_NOW | RTLD_LOCAL), done by a small probe (floor/late-load.c,
+#      compiled here: needs a C compiler) in place of the app's main(). Any
+#      missing library, symbol or symbol version fails, naming the file. Every
+#      bundled library must be loaded this way; one that nothing loads is
+#      opened on its own and listed.
 #   3. Unless --no-launch: the real launcher (AppRun, with its pre-check) opens
 #      the main window on a virtual display (Xvfb), and the app is still running
 #      4 seconds later; its memory map must show the executable, and every
@@ -38,7 +41,9 @@ if [ $# -ne 3 ]; then
 fi
 FLOOR=$1 GLIBC_WANT=$2 TARGET=$3
 LAUNCH_SECONDS=${FLOOR_LAUNCH_SECONDS:-60}   # how long the window may take (tests shorten it)
+SELFTEST_SECONDS=${FLOOR_SELFTEST_SECONDS:-60}  # how long --self-test may take (tests shorten it)
 case $LAUNCH_SECONDS in ''|*[!0-9]*|0) echo "error: FLOOR_LAUNCH_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
+case $SELFTEST_SECONDS in ''|*[!0-9]*|0) echo "error: FLOOR_SELFTEST_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
 FLOOR_ID=ubuntu FLOOR_VERSION=24.04
 EXE_REL=usr/bin/obsbot4linux
 
@@ -67,16 +72,20 @@ fi
 APPDIR=$(realpath -e -- "$APPDIR") || die "cannot resolve $APPDIR"
 [ -f "$APPDIR/$EXE_REL" ] || die "$EXE_REL not found in $TARGET"
 
-# sandbox [ENV=VALUE...] -- COMMAND...: run COMMAND inside the floor.
+# sandbox [ENV=VALUE...] -- COMMAND...: run COMMAND inside the floor, with the
+# floor's own timeout (SANDBOX_LIMIT seconds, default 120; status 124 or 137
+# when reached). The ENV settings reach COMMAND only, through env: on timeout
+# itself, LD_PRELOAD or LD_TRACE_LOADED_OBJECTS would act on timeout instead.
+SANDBOX_LIMIT=120
 sandbox() {
     local envs=() a
-    while [ "$1" != -- ]; do a=$1; envs+=(--setenv "${a%%=*}" "${a#*=}"); shift; done
+    while [ "$1" != -- ]; do envs+=("$1"); shift; done
     shift
     bwrap --unshare-all --die-with-parent --new-session --clearenv \
         --ro-bind "$FLOOR" / --dev /dev --proc /proc --tmpfs /tmp \
         --ro-bind "$APPDIR" /mnt --bind "$WORK/out" /srv \
         --setenv PATH /usr/sbin:/usr/bin:/sbin:/bin --setenv LANG C.UTF-8 \
-        "${SANDBOX_EXTRA[@]}" "${envs[@]}" "$@"
+        "${SANDBOX_EXTRA[@]}" timeout -k 10 "$SANDBOX_LIMIT" env "${envs[@]}" "$@"
 }
 mkdir -p "$WORK/out"
 SANDBOX_EXTRA=()
@@ -109,50 +118,73 @@ done < "$LIST"
 [ "${role[$EXE_REL]:-}" = exe ] || die "$EXE_REL is not an ELF executable"
 [ $problems -eq 0 ] || fail "files the loader check cannot cover (above)"
 
-declare -A covered=()       # AppDir-relative path -> 1, for every bundled file a trace loaded
-# trace NAME [PLUGIN_REL]: one eager loader run; records what it loaded.
-trace() {
-    local name=$1 pre=() st=0 p rel ok=0 bad=0
-    [ $# -eq 2 ] && pre=(LD_PRELOAD="/mnt/$2")
-    sandbox LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=1 "${pre[@]}" -- \
-        /lib64/ld-linux-x86-64.so.2 "/mnt/$EXE_REL" > "$WORK/o" 2> "$WORK/e" || st=$?
-    if ! parse_loader_trace "$WORK/o" "$WORK/e" "$st" "$WORK/p" 2> "$WORK/why"; then
-        echo "  $name:" >&2; cat "$WORK/why" >&2; return 1
-    fi
+declare -A covered=()       # AppDir-relative path -> 1, for every bundled file a run loaded
+# cover NAME PATHS_FILE: record the bundled files in PATHS_FILE as covered;
+# a loaded file outside the AppImage and the system library dirs is a problem.
+cover() {
+    local p rel bad=0
     while IFS= read -r p; do
         if [ "${p#/mnt/}" != "$p" ]; then
-            rel=$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null) || { echo "  $name: loaded $p, which does not resolve" >&2; bad=1; continue; }
-            rel=${rel#"$APPDIR"/}
-            covered[$rel]=1
-            [ $# -eq 2 ] && [ "$rel" = "$2" ] && ok=1
-        elif ! floor_system_path "$p"; then
-            echo "  $name: loaded $p, outside both the AppImage and the system library directories" >&2; bad=1
+            rel=$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null) || { echo "  $1: loaded $p, which does not resolve" >&2; bad=1; continue; }
+            covered[${rel#"$APPDIR"/}]=1
+        elif [ "$p" != /srv/floor-late-load.so ] && ! floor_system_path "$p"; then
+            echo "  $1: loaded $p, outside both the AppImage and the system library directories" >&2; bad=1
         fi
-    done < "$WORK/p"
-    if [ $# -eq 2 ] && [ $ok -eq 0 ]; then echo "  $name: the loader did not load the plugin itself" >&2; bad=1; fi
+    done < "$2"
     return $bad
 }
+
+# The executable's startup set: a full eager trace, every problem listed.
+st=0
+sandbox LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=1 -- \
+    /lib64/ld-linux-x86-64.so.2 "/mnt/$EXE_REL" > "$WORK/o" 2> "$WORK/e" || st=$?
+if ! parse_loader_trace "$WORK/o" "$WORK/e" "$st" "$WORK/p" 2> "$WORK/why"; then
+    echo "  $EXE_REL:" >&2; cat "$WORK/why" >&2
+    fail "the executable does not load on Ubuntu $FLOOR_VERSION (above); plugins not checked"
+fi
+cover "$EXE_REL" "$WORK/p" || fail "the executable loads files from unexpected places (above)"
+
+# Each plugin the way Qt opens it: the app started (its libraries loaded,
+# bound eagerly and initialised), then dlopen(RTLD_NOW | RTLD_LOCAL) — done by
+# the late-load probe (floor/late-load.c) in place of the app's main().
+"${CC:-cc}" -shared -fPIC -O2 -o "$WORK/out/floor-late-load.so" "$HERE/floor/late-load.c" 2> "$WORK/cc.log" ||
+    { cat "$WORK/cc.log" >&2; die "cannot compile the late-load probe (needs a C compiler: \$CC or cc)"; }
+st=0
+sandbox LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=1 LD_PRELOAD=/srv/floor-late-load.so -- \
+    /lib64/ld-linux-x86-64.so.2 /bin/true > "$WORK/o" 2> "$WORK/e" || st=$?
+parse_loader_trace "$WORK/o" "$WORK/e" "$st" "$WORK/p" 2> "$WORK/why" ||
+    { cat "$WORK/why" >&2; die "the late-load probe, built here, does not load on Ubuntu $FLOOR_VERSION"; }
+# late NAME REL: open the bundled file REL in the started app; record what loaded.
+late() {
+    local st=0
+    sandbox LD_PRELOAD=/srv/floor-late-load.so LD_BIND_NOW=1 FLOOR_PLUGIN="/mnt/$2" HOME=/tmp -- \
+        "/mnt/$EXE_REL" > "$WORK/o" 2> "$WORK/e" || st=$?
+    if ! parse_late_load "$WORK/o" "$st" "$WORK/p" 2> "$WORK/why"; then
+        echo "  $1:" >&2; cat "$WORK/why" >&2
+        [ -s "$WORK/e" ] && { echo "    its error output:" >&2; tail -n 5 "$WORK/e" | sed 's/^/      /' >&2; }
+        return 1
+    fi
+    grep -qxF "/mnt/$2" "$WORK/p" || { echo "  $1: the probe did not report the file itself as loaded" >&2; return 1; }
+    cover "$1" "$WORK/p"
+}
 failed=0
-# Every plugin run includes the executable's own libraries, so stop at once if
-# those already fail rather than repeat the same errors per plugin.
-trace "$EXE_REL" || fail "the executable does not load on Ubuntu $FLOOR_VERSION (above); plugins not checked"
-for p in "${plugins[@]}"; do trace "$p" "$p" || failed=$((failed + 1)); done
-[ $failed -eq 0 ] || fail "$failed of $(( ${#plugins[@]} + 1 )) loader runs reported problems (above)"
+for p in "${plugins[@]}"; do late "$p" "$p" || failed=$((failed + 1)); done
+[ $failed -eq 0 ] || fail "$failed of ${#plugins[@]} plugins do not load in the running app (above)"
 uncovered=()
 for rel in "${!role[@]}"; do
     [ "${role[$rel]}" = library ] && [ -z "${covered[$rel]:-}" ] && uncovered+=("$rel")
 done
 # A bundled library nothing bundled loads (a leftover dependency of a library
 # the user's system provides) is never used by the app as shipped, but it is
-# still checked: on its own, in the executable's context, like a plugin.
+# still checked: opened on its own in the running app, like a plugin.
 if [ ${#uncovered[@]} -gt 0 ]; then
     mapfile -t uncovered < <(printf '%s\n' "${uncovered[@]}" | sort)
-    for rel in "${uncovered[@]}"; do trace "$rel (loaded by nothing bundled)" "$rel" || failed=$((failed + 1)); done
+    for rel in "${uncovered[@]}"; do late "$rel (loaded by nothing bundled)" "$rel" || failed=$((failed + 1)); done
     [ $failed -eq 0 ] || fail "$failed bundled libraries that nothing loads do not load on their own (above)"
 fi
 nlib=0; for rel in "${!role[@]}"; do [ "${role[$rel]}" = library ] && nlib=$((nlib + 1)); done
-echo ">> loader check OK: executable + ${#plugins[@]} plugins with eager binding; $nlib bundled libraries covered" \
-     "(${#uncovered[@]} that nothing bundled loads, checked on their own${uncovered:+: ${uncovered[*]##*/}})"
+echo ">> loader check OK: the executable starts with eager binding; all ${#plugins[@]} plugins open in the started app;" \
+     "$nlib bundled libraries covered (${#uncovered[@]} that nothing bundled loads, opened on their own${uncovered:+: ${uncovered[*]##*/}})"
 
 [ $LAUNCH -eq 1 ] || { echo ">> floor check OK (launch test skipped: --no-launch)"; exit 0; }
 
@@ -160,7 +192,7 @@ echo ">> loader check OK: executable + ${#plugins[@]} plugins with eager binding
 cat > "$WORK/launch.sh" <<'EOF'
 #!/bin/sh
 # Inside the floor. Writes window, maps, app.log, selftest.log, selftest.rc to /srv.
-LIMIT=$1
+LIMIT=$1 SELFTEST_LIMIT=$2
 mkdir -p /tmp/home /tmp/run && chmod 700 /tmp/run
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run DISPLAY=:99
 Xvfb :99 -screen 0 1600x1100x24 -nolisten tcp > /srv/xvfb.log 2>&1 &
@@ -194,8 +226,11 @@ if [ -n "$win" ]; then
         grep '^/' /srv/maps.all | sort -u > /srv/maps
     fi
 fi
-kill $APP 2>/dev/null; wait $APP 2>/dev/null
-QT_QPA_PLATFORM=offscreen /mnt/AppRun --self-test > /srv/selftest.log 2>&1
+kill $APP 2>/dev/null
+i=0; while alive && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done
+alive && kill -KILL $APP 2>/dev/null       # ignored TERM: not this check's concern
+wait $APP 2>/dev/null
+timeout -k 5 "$SELFTEST_LIMIT" env QT_QPA_PLATFORM=offscreen /mnt/AppRun --self-test > /srv/selftest.log 2>&1
 echo $? > /srv/selftest.rc
 kill $XV 2>/dev/null; wait $XV 2>/dev/null
 exit 0
@@ -204,7 +239,15 @@ EOF
 # desktop: the OBSBOT SDK crashes without it. /dev stays minimal, so no camera
 # is ever opened.
 SANDBOX_EXTRA=(--ro-bind /sys /sys)
-sandbox -- sh -s "$LAUNCH_SECONDS" < "$WORK/launch.sh" || die "the launch sandbox could not run"
+# A hard limit on the whole launch: nothing in it may stall a release build.
+TOTAL=$((LAUNCH_SECONDS + SELFTEST_SECONDS + 60)); st=0
+SANDBOX_LIMIT=$TOTAL
+sandbox -- sh -s "$LAUNCH_SECONDS" "$SELFTEST_SECONDS" < "$WORK/launch.sh" || st=$?
+case $st in
+    0) ;;
+    124|137) fail "the launch test did not finish within ${TOTAL}s" ;;
+    *) die "the launch sandbox could not run (status $st)" ;;
+esac
 O="$WORK/out"
 if [ ! -s "$O/window" ]; then
     if [ -e "$O/exited" ]; then echo "  the app exited before showing its window; its output:" >&2
@@ -244,7 +287,10 @@ if grep -E '(Cannot load library|loadPlugin failed).*/mnt/' "$O/app.log" > "$WOR
     echo "  Qt failed to load bundled files:" >&2; sed 's/^/    /' "$WORK/plugfail" >&2; bad=1
 fi
 rc=$(cat "$O/selftest.rc" 2>/dev/null || echo none)
-if [ "$rc" != 3 ]; then
+if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    echo "  --self-test did not finish within ${SELFTEST_SECONDS}s; its output:" >&2
+    tail -n 10 "$O/selftest.log" 2>/dev/null | sed 's/^/    /' >&2; bad=1
+elif [ "$rc" != 3 ]; then
     echo "  --self-test exited $rc, expected 3 (no camera in the sandbox); its output:" >&2
     tail -n 10 "$O/selftest.log" 2>/dev/null | sed 's/^/    /' >&2; bad=1
 fi

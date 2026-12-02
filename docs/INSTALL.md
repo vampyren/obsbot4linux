@@ -55,8 +55,9 @@ installed system-wide.
 **Changed in v0.3.2 (#15).** The v0.3.1 AppImage did not start on Ubuntu 24.04
 (`version 'GLIBC_2.43' not found (required by …/libglib-2.0.so.0)`): it bundled
 the build machine's GLib, which needed glibc 2.43. Now:
-- the minimum is **glibc 2.39** (Ubuntu 24.04 / Mint 22); every release build is
-  checked on an Ubuntu 24.04 system before it is published;
+- the minimum is **glibc 2.39** (Ubuntu 24.04, and so Mint 22, which is built
+  on it); every release build is checked on an Ubuntu 24.04 system before it is
+  published;
 - **GLib** and the **PulseAudio client library** (`libpulse`) come from your
   system, like the graphics drivers, instead of being bundled.
 
@@ -77,13 +78,18 @@ To skip this check: OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage
 ```
 
 A too-old glibc gets the same heading with "This AppImage needs glibc 2.39 or
-newer"; a library that is present but too old is named with the version it
-lacks. Launched from a file manager, it also shows a desktop notification if
+newer" and advice to upgrade the distribution; a library that is present but
+too old is named with the version it lacks. Install commands are given for the
+libraries it knows (PulseAudio client, xcb-cursor, xkbcommon-x11, the C++
+runtime, OpenGL); for any other library it shows how to search for the package
+that provides it. Launched from a file manager, it also shows a desktop notification if
 `notify-send` (libnotify) is installed. It exits with status 127 either way.
-(The X11/xcb libraries are checked this way for a plain launch without
-arguments on the default xcb platform. With arguments, a missing xcb library
-shows up as Qt's generic "could not load the Qt platform plugin xcb" error
-instead; `QT_DEBUG_PLUGINS=1` names the missing library.)
+(This check covers the program itself and, for a plain launch without
+arguments on the default xcb platform, the X11/xcb libraries. With arguments, a
+missing xcb library shows up as Qt's generic "could not load the Qt platform
+plugin xcb" error instead; `QT_DEBUG_PLUGINS=1` names the missing library. A
+library needed only by an optional feature's plugin is reported by Qt when that
+feature is first used.)
 
 **FUSE note:** AppImages mount via FUSE2. If your distro only ships FUSE3 and you
 get a mount error, either install FUSE2 (`sudo pacman -S fuse2` on Arch) or run:
@@ -159,14 +165,15 @@ QT_QPA_PLATFORM=offscreen ./qt/build/obsbot4linux   # load the full UI headless
 ### Build your own AppImage
 
 ```sh
-qt/packaging/build-appimage.sh        # → dist/OBSBOT4Linux-x86_64.AppImage
+# a build for yourself: skips the release check
+OBSBOT_SKIP_FLOOR_CHECK=1 qt/packaging/build-appimage.sh   # → dist/OBSBOT4Linux-x86_64-UNCHECKED.AppImage
+# a release build: checked on an Ubuntu 24.04 test system (qt/packaging/floor/README.md)
+OBSBOT_FLOOR_ROOT=<floor>/rootfs qt/packaging/build-appimage.sh   # → dist/OBSBOT4Linux-x86_64.AppImage
 ```
 
-On a normal desktop this needs no extra setup; it bundles Qt + the SDK and prunes
-host GL/X11 libraries so the target's own drivers are used. A release build also
-needs an Ubuntu 24.04 test system for its final check (`OBSBOT_FLOOR_ROOT`); for
-a build just for yourself, `OBSBOT_SKIP_FLOOR_CHECK=1 qt/packaging/build-appimage.sh`
-skips that check and names the result `…-UNCHECKED.AppImage`.
+On a normal desktop the first needs no extra setup; it bundles Qt + the SDK and
+prunes host GL/X11 libraries so the target's own drivers are used. With neither
+variable set, the build stops after packing and leaves the `…-UNCHECKED` file.
 
 The AppImage build accepts **only the SDK the releases ship**: the January 2026
 drop, whose `libdev.so.1.0.3` it checks by SHA-256. It looks for that drop in

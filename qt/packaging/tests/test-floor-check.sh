@@ -54,6 +54,23 @@ ${tab}/lib64/ld-linux-x86-64.so.2 (0x0000700000003000)
     [ $rc -ne 0 ] && [[ $why == *"status 127"* ]] && ok "a non-zero loader exit fails" || bad "exit status" "rc=$rc why=$why"
     trace '' '' 0
     [ $rc -ne 0 ] && [[ $why == *"no objects"* ]] && ok "an empty trace fails" || bad "empty trace" "rc=$rc why=$why"
+    # late OUT_TEXT STATUS: run the late-load probe's parser; sets rc, paths, why.
+    late() {
+        printf '%s' "$1" > "$T/o"
+        parse_late_load "$T/o" "$2" "$T/p" 2> "$T/why"; rc=$?
+        paths=$(cat "$T/p"); why=$(cat "$T/why")
+    }
+    late $'LOADED /mnt/usr/bin/obsbot4linux\nLOADED /lib/x86_64-linux-gnu/libc.so.6\nOK\n' 0
+    [ $rc -eq 0 ] && [ "$paths" = $'/mnt/usr/bin/obsbot4linux\n/lib/x86_64-linux-gnu/libc.so.6' ] &&
+        ok "a probe run ending in OK passes and lists what loaded" || bad "probe ok" "rc=$rc paths=$paths why=$why"
+    late $'FAIL /mnt/usr/plugins/x/libqx.so: undefined symbol: new_feature\n' 1
+    [ $rc -ne 0 ] && [[ $why == *"undefined symbol: new_feature"* ]] && ok "a probe FAIL line fails with the loader's reason" || bad "probe fail" "rc=$rc why=$why"
+    late $'LOADED /mnt/usr/bin/obsbot4linux\n' 0
+    [ $rc -ne 0 ] && [[ $why == *"did not finish"* ]] && ok "a probe run without OK fails" || bad "probe no OK" "rc=$rc why=$why"
+    late $'QML debugging is enabled\nLOADED /x\nOK\n' 0
+    [ $rc -ne 0 ] && [[ $why == *"unexpected output"* ]] && ok "unexpected probe output fails (the app's main() ran?)" || bad "probe stray line" "rc=$rc why=$why"
+    late $'LOADED /x\nOK\n' 124
+    [ $rc -ne 0 ] && [[ $why == *"status 124"* ]] && ok "a probe run that timed out fails, even after OK" || bad "probe status" "rc=$rc why=$why"
     trace "${good}${tab}statically linked
 " '' 0
     [ $rc -ne 0 ] && ok "an unrecognised line fails (default-deny)" || bad "unknown line" "rc=$rc"
@@ -133,7 +150,15 @@ int qctx(void) { return needsctx(); }
 EOF
 GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0) || { echo "error: pkg-config cannot give the GLib (gio-2.0) build flags"; exit 2; }
 cc_() { "$CC" "$@" || { echo "cannot compile fixture: $*"; exit 2; }; }
-L="$T/link"; mkdir -p "$L"
+L="$T/link"; mkdir -p "$L" "$L/c243"
+# free_sized at GLIBC_2.43, whatever the build host's own libc: a link-time
+# stand-in for libc.so.6 that defines just that version (never shipped).
+echo 'void free_sized(void *p, unsigned long n) { (void)p; (void)n; }' > "$S/c243.c"
+printf 'GLIBC_2.43 { global: free_sized; local: *; };\n' > "$S/c243.map"
+cc_ -shared -fPIC -nostdlib -o "$L/c243/libc.so.6" -Wl,-soname,libc.so.6 -Wl,--version-script="$S/c243.map" "$S/c243.c"
+C243="$L/c243/libc.so.6"
+# needs_243 FILE: the fixture really asks for free_sized@GLIBC_2.43.
+needs_243() { readelf -W --dyn-syms "$1" | grep -q 'free_sized@GLIBC_2\.43' || { echo "error: fixture $1 does not need free_sized@GLIBC_2.43"; exit 2; }; }
 cc_ -shared -fPIC -o "$L/libpulse.so.0" -Wl,-soname,libpulse.so.0 -Wl,--version-script="$S/pulse.map" "$S/fakepulse.c"
 cc_ -shared -fPIC -o "$L/libnotthere.so.7" -Wl,-soname,libnotthere.so.7 "$S/x.c"
 cc_ -shared -fPIC -o "$L/libneedsctx.so.1" -Wl,-soname,libneedsctx.so.1 "$S/needsctx.c"
@@ -150,7 +175,7 @@ run() { out=$("$CHECK" "$@" 2>&1); rc=$?; }
 
 base_appdir ok
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 0 ] && [[ $out == *"executable + 1 plugins"* ]] && [[ $out == *"1 bundled libraries covered (0 "* ]] &&
+[ $rc -eq 0 ] && [[ $out == *"the executable starts with eager binding; all 1 plugins open in the started app"* ]] && [[ $out == *"1 bundled libraries covered (0 "* ]] &&
     ok "a compatible AppDir passes" || bad "compatible AppDir" "rc=$rc $out"
 ln -s "AppDir.ok" "$T/AppDir.link"
 run --no-launch "$FLOOR" 2.39 "$T/AppDir.link"
@@ -169,7 +194,7 @@ run --no-launch "$FLOOR" 2.39 "$A"
     ok "a plugin needing a newer PulseAudio symbol version fails" || bad "PULSE_1" "rc=$rc $out"
 
 base_appdir newc
-cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqnewc.so" "$S/qnewc.c"
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqnewc.so" "$S/qnewc.c" "$C243"; needs_243 "$A/usr/plugins/ok/libqnewc.so"
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"GLIBC_2.43"* ]] && [[ $out == *"libqnewc.so"* ]] &&
     ok "a plugin needing glibc 2.43 fails" || bad "GLIBC_2.43" "rc=$rc $out"
@@ -177,7 +202,7 @@ run --no-launch "$FLOOR" 2.39 "$A"
 base_appdir missing
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqmiss.so" "$S/x.c" "$L/libnotthere.so.7"
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"libnotthere.so.7 => not found"* ]] && ok "a plugin needing a missing library fails" || bad "missing library" "rc=$rc $out"
+[ $rc -eq 1 ] && [[ $out == *"libqmiss.so:"* ]] && [[ $out == *"libnotthere.so.7: cannot open shared object file"* ]] && ok "a plugin needing a missing library fails" || bad "missing library" "rc=$rc $out"
 
 base_appdir space
 cc_ -shared -fPIC -o "$A/usr/plugins/ok/libq new.so" "$S/qnewc.c"
@@ -192,10 +217,27 @@ run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 0 ] && [[ $out == *"2 bundled libraries covered (0 "* ]] &&
     ok "a library whose symbol its plugin provides passes (checked in the plugin's context)" || bad "plugin context" "rc=$rc $out"
 
+# The app starts with one libprov.so.1 (via libbase); the plugin was linked
+# against another with the same SONAME that alone has new_feature. When Qt opens
+# the plugin in the running app, the startup copy is used: the plugin fails.
+echo 'int common(void) { return 1; }' > "$S/prov-startup.c"
+echo 'int common(void) { return 1; } int new_feature(void) { return 2; }' > "$S/prov-feature.c"
+echo 'int new_feature(void); int qfeat(void) { return new_feature(); }' > "$S/qfeat.c"
+echo 'int common(void); int base_fn(void) { return common() - 1; }' > "$S/base-prov.c"
+base_appdir twoprov
+mkdir -p "$A/usr/lib/startup" "$A/usr/lib/feature"
+cc_ -shared -fPIC -o "$A/usr/lib/startup/libprov.so.1" -Wl,-soname,libprov.so.1 "$S/prov-startup.c"
+cc_ -shared -fPIC -o "$A/usr/lib/feature/libprov.so.1" -Wl,-soname,libprov.so.1 "$S/prov-feature.c"
+cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 -Wl,-rpath,'$ORIGIN/startup' "$S/base-prov.c" "$A/usr/lib/startup/libprov.so.1"
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqfeat.so" "$S/qfeat.c" -Wl,-rpath,'$ORIGIN/../../lib/feature' "$A/usr/lib/feature/libprov.so.1"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqfeat.so:"* ]] && [[ $out == *"undefined symbol: new_feature"* ]] &&
+    ok "a plugin is checked against the libraries the started app already has (two providers of one SONAME)" || bad "two providers" "rc=$rc $out"
+
 base_appdir stray
 cp "$L/libnotthere.so.7" "$A/usr/lib/libstray.so.7"
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 0 ] && [[ $out == *"1 that nothing bundled loads, checked on their own: libstray.so.7"* ]] &&
+[ $rc -eq 0 ] && [[ $out == *"1 that nothing bundled loads, opened on their own: libstray.so.7"* ]] &&
     ok "a library nothing loads is checked on its own and reported" || bad "stray ok" "rc=$rc $out"
 cp "$L/libneedsctx.so.1" "$A/usr/lib/"
 run --no-launch "$FLOOR" 2.39 "$A"
@@ -208,7 +250,7 @@ run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"usr/share/x/libnotthere.so.7: ELF outside"* ]] && ok "an ELF with no known loading context fails" || bad "unknown place" "rc=$rc $out"
 
 base_appdir exebad
-cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 "$S/base.c" "$S/qnewc.c"
+cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 "$S/base.c" "$S/qnewc.c" "$C243"; needs_243 "$A/usr/lib/libbase.so.1"
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"executable does not load"* ]] && [[ $out == *"GLIBC_2.43"* ]] && [[ $out != *"libqok.so:"* ]] &&
     ok "an executable that does not load fails once, before the plugins" || bad "executable fails" "rc=$rc $out"
@@ -239,8 +281,15 @@ cat > "$S/win.c" <<'EOF2'
 #include <sys/mman.h>
 #include <unistd.h>
 int base_fn(void);
+#include <signal.h>
 int main(int argc, char **argv) {
+#ifdef SELFTEST_HANGS
+    if (argc > 1 && strcmp(argv[1], "--self-test") == 0) for (;;) pause();
+#endif
     if (argc > 1 && strcmp(argv[1], "--self-test") == 0) return SELFTEST_RC;
+#ifdef IGNORE_TERM
+    signal(SIGTERM, SIG_IGN);
+#endif
 #ifdef NO_WINDOW
     return 1;                                /* crashes before showing a window */
 #endif
@@ -293,5 +342,9 @@ FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 win_appdir selftest -DLIFETIME=60 -DSELFTEST_RC=0
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"--self-test exited 0, expected 3"* ]] && ok "an unexpected --self-test result fails" || bad "self-test result" "rc=$rc $out"
+win_appdir stuck -DLIFETIME=600 -DSELFTEST_RC=3 -DSELFTEST_HANGS -DIGNORE_TERM
+SECONDS=0; FLOOR_LAUNCH_SECONDS=15 FLOOR_SELFTEST_SECONDS=5 run "$FLOOR" 2.39 "$A"; took=$SECONDS
+[ $rc -eq 1 ] && [[ $out == *"--self-test did not finish within 5s"* ]] && [ $took -lt 120 ] &&
+    ok "a self-test that never returns, in an app that ignores TERM, ends the check as a failure" || bad "stuck app" "rc=$rc took=${took}s $out"
 
 done_

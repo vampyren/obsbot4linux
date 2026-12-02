@@ -39,8 +39,10 @@ a gap, not a guarantee. The check prints the GLib, PulseAudio and C++ runtime
 versions it ran against, so every release log records them.
 
 Verified 2026-12-02: an offline rebuild from the kept `.deb` files gave the same
-199 installed packages and versions as the original floor, and the release
-candidate passed the full check on both.
+201 fully installed packages and versions as the original floor (compare
+`dpkg-query -W -f '${db:Status-Abbrev} ${Package} ${Version}\n'` run inside
+each), and the release candidate passed the full check on both. (The original
+floor also has `x11-apps` unpacked but not configured; the recipe skips it.)
 
 ## Use it
 
