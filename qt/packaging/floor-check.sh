@@ -125,9 +125,10 @@ done < "$LIST"
 # entry that is relative or empty (empty means the current directory). Refused
 # for every bundled file before any run, whatever a run's own directory would
 # resolve. A needed library named by an absolute path is refused too: it is
-# the build machine's path. ($ORIGIN, the file's own directory, is fine. An
-# absolute search path entry is allowed: the January SDK's libdev.so carries
-# one from OBSBOT's build machine, and that file ships byte-identical.)
+# the build machine's path, and so is an absolute search path entry, with one
+# exception: the January SDK's libdev.so carries one from OBSBOT's build
+# machine, and that file ships byte-identical (pinned by checksum).
+# ($ORIGIN, the file's own directory, is fine.)
 for rel in "${!role[@]}"; do
     dyn=$(LC_ALL=C readelf -dW "$APPDIR/$rel" 2>&1) || die "cannot read the dynamic section of $rel"
     while IFS= read -r n; do
@@ -140,7 +141,11 @@ for rel in "${!role[@]}"; do
     while IFS= read -r sp; do
         while IFS= read -r e; do
             case $e in
-                /*|'$ORIGIN'|'$ORIGIN'/*|'${ORIGIN}'|'${ORIGIN}'/*) ;;
+                '$ORIGIN'|'$ORIGIN'/*|'${ORIGIN}'|'${ORIGIN}'/*) ;;
+                /*) case $rel in
+                        usr/lib/libdev.so*) ;;   # the January SDK as shipped (see above)
+                        *) echo "  $rel: library search path has the absolute entry '$e' (a build-machine path; use \$ORIGIN)" >&2; problems=1 ;;
+                    esac ;;
                 '') echo "  $rel: library search path ($sp) has an empty entry, which means the working directory" >&2; problems=1 ;;
                 *) echo "  $rel: library search path has the relative entry '$e', which depends on the working directory" >&2; problems=1 ;;
             esac
@@ -246,28 +251,37 @@ mkdir -p /tmp/home /tmp/run && chmod 700 /tmp/run
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run DISPLAY=:99
 Xvfb :99 -screen 0 1600x1100x24 -nolisten tcp > /srv/xvfb.log 2>&1 &
 XV=$!
+ms() { date +%s%3N; }                   # wall clock in milliseconds
 # Ready when it answers, not when its socket appears (that comes first): new
-# attempts for 10 seconds (whole-second clock: 9 to 10 s), each bounded to
-# 2 s (a display can accept a connection and never reply).
+# attempts for 10 seconds, each bounded to 2 s (a display can accept a
+# connection and never reply).
 ready() { timeout -k 1 2 xwininfo -root > /dev/null 2>&1; }
-end=$(( $(date +%s) + 10 ))
+end=$(( $(ms) + 10000 ))
 until ready; do
-    [ "$(date +%s)" -lt "$end" ] || { echo no > /srv/xvfb-not-ready; kill $XV 2>/dev/null; exit 0; }
+    [ "$(ms)" -lt "$end" ] || { echo no > /srv/xvfb-not-ready; kill $XV 2>/dev/null; exit 0; }
     sleep 0.25
 done
 QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
 # Running, not exited and not a zombie waiting to be reaped.
 alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]; }
-win=''; gone=0; wend=$(( $(date +%s) + LIMIT ))
-while [ -z "$win" ] && [ "$(date +%s)" -lt "$wend" ]; do
-    alive || { gone=1; break; }
+# find_window: set win to the app's main window, if one is shown.
+find_window() {
     for id in $(timeout -k 1 2 xwininfo -root -tree 2>/dev/null | awk '/"OBSBOT/ { print $1 }'); do
         info=$(timeout -k 1 2 xwininfo -id "$id" 2>/dev/null)
         w=$(printf '%s\n' "$info" | awk '/Width:/ { print $2 }')
-        if printf '%s\n' "$info" | grep -q IsViewable && [ "${w:-0}" -gt 200 ]; then win=$id; break; fi
+        if printf '%s\n' "$info" | grep -q IsViewable && [ "${w:-0}" -gt 200 ]; then win=$id; return; fi
     done
-    [ -n "$win" ] || sleep 0.5
+}
+# Look every half second until LIMIT seconds have passed, and once more at
+# the end (a window that appeared during the last pause still counts).
+win=''; gone=0; wend=$(( $(ms) + LIMIT * 1000 ))
+while :; do
+    alive || { gone=1; break; }
+    find_window
+    [ -z "$win" ] || break
+    [ "$(ms)" -lt "$wend" ] || break
+    sleep 0.5
 done
 # No window: the app either exited (during the wait, or in its last half
 # second) or is still running without one.

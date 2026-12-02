@@ -114,6 +114,7 @@ if [ -z "$FLOOR" ]; then
     echo "SKIP: set OBSBOT_FLOOR_ROOT to an Ubuntu 24.04 floor (qt/packaging/floor/README.md)"; exit 77
 fi
 [ -d "$FLOOR" ] || { echo "error: OBSBOT_FLOOR_ROOT=$FLOOR is not a directory"; exit 2; }
+FLOOR=$(cd -- "$FLOOR" && pwd) || { echo "error: cannot resolve OBSBOT_FLOOR_ROOT=$FLOOR"; exit 2; }
 # A floor was given, so missing tools are a failure, not a skip.
 command -v bwrap >/dev/null || { echo "error: OBSBOT_FLOOR_ROOT is set but bwrap is not installed"; exit 2; }
 pkg-config --exists x11 gio-2.0 || { echo "error: OBSBOT_FLOOR_ROOT is set but the X11/GLib development files (pkg-config x11 gio-2.0) for the fixtures are missing"; exit 2; }
@@ -348,9 +349,15 @@ for rp in 'lib' '$ORIGIN:lib' '$ORIGIN:'; do
         ok "a bad search path entry in last place fails ('$rp')" || bad "runpath last '$rp'" "rc=$rc $out"
 done
 base_appdir runpathok
-cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'/opt/vendor/lib:$ORIGIN/../../lib:$ORIGIN'
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'$ORIGIN/../../lib:$ORIGIN'
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 0 ] && ok "...absolute and \$ORIGIN search path entries pass" || bad "runpath ok" "rc=$rc $out"
+[ $rc -eq 0 ] && ok "...\$ORIGIN search path entries pass" || bad "runpath ok" "rc=$rc $out"
+base_appdir runpathabs
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'/opt/vendor/lib:$ORIGIN'
+cc_ -shared -fPIC -o "$A/usr/lib/libdev.so.1.0.3" "$S/x.c" -Wl,-rpath,'/home/builder/lib:$ORIGIN'
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"libqrp.so: library search path has the absolute entry '/opt/vendor/lib'"* ]] && [[ $out != *"libdev.so.1.0.3: library search path"* ]] &&
+    ok "an absolute search path entry fails, except in the SDK's libdev.so" || bad "absolute runpath" "rc=$rc $out"
 base_appdir relctl
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" -lm
 run --no-launch "$FLOOR" 2.39 "$A"
@@ -427,6 +434,9 @@ int main(int argc, char **argv) {
     sleep(LIFETIME);                         /* runs, never shows a window */
     return 0;
 #endif
+#ifdef WINDOW_AFTER_MS
+    usleep(WINDOW_AFTER_MS * 1000);          /* shows its window late, but within the limit */
+#endif
     Display *d = XOpenDisplay(0);
     if (!d) return 2;
     Window w = XCreateSimpleWindow(d, DefaultRootWindow(d), 0, 0, 400, 300, 0, 0, 0);
@@ -465,6 +475,12 @@ FLOOR_LAUNCH_SECONDS=2.5 run "$FLOOR" 2.39 "$A"
 win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"did not appear within 3s"* ]] && ok "an app that runs without a window times out as such" || bad "window timeout" "rc=$rc $out"
+# A window shown after 1.2 s must pass a 2 s limit, whatever fraction of a
+# second the wait starts at (three runs).
+win_appdir late -DLIFETIME=60 -DSELFTEST_RC=3 -DWINDOW_AFTER_MS=1200
+late_ok=0
+for _ in 1 2 3; do FLOOR_LAUNCH_SECONDS=2 run "$FLOOR" 2.39 "$A"; [ $rc -eq 0 ] && late_ok=$((late_ok + 1)); done
+[ $late_ok -eq 3 ] && ok "a window shown after 1.2 s passes a 2 s limit (3 of 3 runs)" || bad "late window" "$late_ok of 3 passed; last: rc=$rc $out"
 win_appdir data -DLIFETIME=60 -DSELFTEST_RC=3 -DMAP_DATA
 mkdir -p "$A/usr/share"; head -c 4096 /dev/zero > "$A/usr/share/fixture data.dat"
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
@@ -485,6 +501,7 @@ SECONDS=0; FLOOR_LAUNCH_SECONDS=15 FLOOR_SELFTEST_SECONDS=5 run "$FLOOR" 2.39 "$
 # given through a symlink here, and its Xvfb is checked unchanged afterwards.
 REAL_BWRAP=$(command -v bwrap)
 XS="$T/xstub"; mkdir -p "$XS/bin"
+[ -f "$FLOOR/usr/bin/xvfb-run" ] || { echo "error: the display fixtures need the floor's /usr/bin/xvfb-run (as a mount point)"; exit 2; }
 {
     echo '#!/bin/bash'
     echo 'args=()'
@@ -501,9 +518,9 @@ stub_xvfb() { printf '#!/bin/sh\n%s\n' "$1" > "$XS/Xvfb"; chmod 755 "$XS/Xvfb"; 
 ln -s -- "$FLOOR" "$T/floor-link"
 xvfb_before=$(sha256sum < "$FLOOR/usr/bin/Xvfb"); links_before=$(stat -c %h "$FLOOR/usr/bin/Xvfb")
 win_appdir slowx -DLIFETIME=60 -DSELFTEST_RC=3
-stub_xvfb 'sleep 4; exec /usr/bin/xvfb-run "$@"'
-SECONDS=0; PATH="$XS/bin:$PATH" FLOOR_LAUNCH_SECONDS=15 run "$T/floor-link" 2.39 "$A"; took=$SECONDS
-[ $rc -eq 0 ] && [[ $out == *"launch OK"* ]] && [ $took -ge 4 ] && ok "a display that starts 4 s late is waited for" || bad "slow display" "rc=$rc took=${took}s $out"
+stub_xvfb 'sleep 7; exec /usr/bin/xvfb-run "$@"'
+PATH="$XS/bin:$PATH" FLOOR_LAUNCH_SECONDS=15 run "$T/floor-link" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"launch OK"* ]] && ok "a display that starts 7 s late is waited for" || bad "slow display" "rc=$rc $out"
 # Silent: a real server on :98, paused once it answers, reached through :99's
 # socket. The stub says so in the display log (shown by the check).
 stub_xvfb '/usr/bin/xvfb-run :98 -nolisten tcp & p=$!; until xwininfo -root -display :98 >/dev/null 2>&1; do sleep 0.1; done; kill -STOP $p; ln -s X98 /tmp/.X11-unix/X99; echo "stub: display answered, now paused"; wait $p'

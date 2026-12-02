@@ -91,8 +91,10 @@ file and fails if any step fails:
    lookup that depends on the working directory. Before any run, every bundled
    file is refused if it names a needed library by a relative path (`lib/…`,
    `../…`) or an absolute one (a build-machine path), or has a relative or
-   empty entry in its library search path (RPATH/RUNPATH; `$ORIGIN` and
-   absolute entries are fine). (Each plugin
+   empty entry in its library search path (RPATH/RUNPATH), or an absolute one
+   (a build-machine path). `$ORIGIN` entries are fine. One exception: the
+   January SDK's `libdev.so` keeps the absolute entry OBSBOT built it with,
+   as it ships byte-identical. (Each plugin
    is opened on its own: a clash between two plugins that bring different
    copies of one library is not covered.) Every bundled
    library must be loaded by one of those runs; a library nothing loads (today
