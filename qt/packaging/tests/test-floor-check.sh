@@ -114,7 +114,8 @@ if [ -z "$FLOOR" ]; then
     echo "SKIP: set OBSBOT_FLOOR_ROOT to an Ubuntu 24.04 floor (qt/packaging/floor/README.md)"; exit 77
 fi
 [ -d "$FLOOR" ] || { echo "error: OBSBOT_FLOOR_ROOT=$FLOOR is not a directory"; exit 2; }
-FLOOR=$(cd -- "$FLOOR" && pwd) || { echo "error: cannot resolve OBSBOT_FLOOR_ROOT=$FLOOR"; exit 2; }
+FLOOR=$(CDPATH= cd -- "$FLOOR" && pwd) || { echo "error: cannot resolve OBSBOT_FLOOR_ROOT=$FLOOR"; exit 2; }
+[ -f "$FLOOR/usr/bin/xvfb-run" ] || { echo "error: the display fixtures need the floor's /usr/bin/xvfb-run (as a mount point)"; exit 2; }
 # A floor was given, so missing tools are a failure, not a skip.
 command -v bwrap >/dev/null || { echo "error: OBSBOT_FLOOR_ROOT is set but bwrap is not installed"; exit 2; }
 pkg-config --exists x11 gio-2.0 || { echo "error: OBSBOT_FLOOR_ROOT is set but the X11/GLib development files (pkg-config x11 gio-2.0) for the fixtures are missing"; exit 2; }
@@ -352,12 +353,29 @@ base_appdir runpathok
 cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'$ORIGIN/../../lib:$ORIGIN'
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 0 ] && ok "...\$ORIGIN search path entries pass" || bad "runpath ok" "rc=$rc $out"
+SDK_RP=/home/qy/workspace/obsbot_device_2026_1_19/obsbot_device/build/rundir/RelWithDebInfo/lib
 base_appdir runpathabs
 cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqrp.so" "$S/x.c" -Wl,-rpath,'/opt/vendor/lib:$ORIGIN'
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"libqrp.so: library search path has the absolute entry '/opt/vendor/lib'"* ]] &&
+    ok "an absolute search path entry fails" || bad "absolute runpath" "rc=$rc $out"
+base_appdir sdkrp
+cc_ -shared -fPIC -o "$A/usr/lib/libdev.so.1.0.3" "$S/x.c" -Wl,-rpath,"$SDK_RP:\$ORIGIN"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && ok "...except the SDK's own entry in usr/lib/libdev.so.1.0.3" || bad "sdk runpath" "rc=$rc $out"
+for look in usr/lib/libdev.so.1.0.0 usr/lib/libdev.so.d/libx.so; do
+    base_appdir sdklook
+    mkdir -p "$A/$(dirname "$look")"
+    cc_ -shared -fPIC -o "$A/$look" "$S/x.c" -Wl,-rpath,"$SDK_RP:\$ORIGIN"
+    run --no-launch "$FLOOR" 2.39 "$A"
+    [ $rc -eq 1 ] && [[ $out == *"$look: library search path has the absolute entry"* ]] &&
+        ok "...but not in another file ($look)" || bad "sdk lookalike $look" "rc=$rc $out"
+done
+base_appdir sdkother
 cc_ -shared -fPIC -o "$A/usr/lib/libdev.so.1.0.3" "$S/x.c" -Wl,-rpath,'/home/builder/lib:$ORIGIN'
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"libqrp.so: library search path has the absolute entry '/opt/vendor/lib'"* ]] && [[ $out != *"libdev.so.1.0.3: library search path"* ]] &&
-    ok "an absolute search path entry fails, except in the SDK's libdev.so" || bad "absolute runpath" "rc=$rc $out"
+[ $rc -eq 1 ] && [[ $out == *"libdev.so.1.0.3: library search path has the absolute entry '/home/builder/lib'"* ]] &&
+    ok "...nor another absolute entry in libdev.so.1.0.3" || bad "sdk other entry" "rc=$rc $out"
 base_appdir relctl
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" -lm
 run --no-launch "$FLOOR" 2.39 "$A"
@@ -397,6 +415,9 @@ cp -L "$FLOOR/usr/lib64/ld-linux-x86-64.so.2" "$O/usr/lib64/"
 printf 'ID=fedora\nVERSION_ID=99\n' > "$O/etc/os-release"
 run --no-launch "$O" 2.39 "$A"
 [ $rc -eq 2 ] && [[ $out == *"is 'fedora 99', expected 'ubuntu 24.04'"* ]] && ok "a system that is not Ubuntu 24.04 is refused" || bad "wrong floor" "rc=$rc $out"
+base_appdir cdpath
+out=$(cd -- "$(dirname -- "$FLOOR")" && CDPATH=. "$CHECK" --no-launch "$(basename -- "$FLOOR")" 2.39 "$A" 2>&1); rc=$?
+[ $rc -eq 0 ] && ok "a bare relative floor name works with CDPATH=. exported" || bad "cdpath" "rc=$rc $out"
 run --no-launch "$T/nonexistent" 2.39 "$A"
 [ $rc -eq 2 ] && [[ $out == *"floor system not found"* ]] && ok "a missing floor is an error" || bad "missing floor" "rc=$rc $out"
 run "$FLOOR" 2.39
@@ -470,8 +491,10 @@ win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
 SECONDS=0; FLOOR_LAUNCH_SECONDS=60 run "$FLOOR" 2.39 "$A"; took=$SECONDS
 [ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 45 ] &&
     ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
-FLOOR_LAUNCH_SECONDS=2.5 run "$FLOOR" 2.39 "$A"
-[ $rc -eq 2 ] && [[ $out == *"whole number of seconds"* ]] && ok "a non-integer launch limit is refused up front" || bad "launch limit" "rc=$rc $out"
+for lim in 2.5 08; do
+    FLOOR_LAUNCH_SECONDS=$lim run "$FLOOR" 2.39 "$A"
+    [ $rc -eq 2 ] && [[ $out == *"whole number of seconds"* ]] && ok "launch limit '$lim' is refused up front" || bad "launch limit $lim" "rc=$rc $out"
+done
 win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"did not appear within 3s"* ]] && ok "an app that runs without a window times out as such" || bad "window timeout" "rc=$rc $out"
@@ -501,13 +524,12 @@ SECONDS=0; FLOOR_LAUNCH_SECONDS=15 FLOOR_SELFTEST_SECONDS=5 run "$FLOOR" 2.39 "$
 # given through a symlink here, and its Xvfb is checked unchanged afterwards.
 REAL_BWRAP=$(command -v bwrap)
 XS="$T/xstub"; mkdir -p "$XS/bin"
-[ -f "$FLOOR/usr/bin/xvfb-run" ] || { echo "error: the display fixtures need the floor's /usr/bin/xvfb-run (as a mount point)"; exit 2; }
 {
     echo '#!/bin/bash'
     echo 'args=()'
     echo 'while [ $# -gt 0 ]; do'
     echo '    if [ "$1" = --ro-bind ] && [ "${3:-}" = / ]; then'
-    printf '        args+=(--ro-bind "$2" / --ro-bind %q /usr/bin/Xvfb --ro-bind "$2/usr/bin/Xvfb" /usr/bin/xvfb-run); shift 3; continue\n' "$XS/Xvfb"
+    printf '        args+=(--ro-bind "$2" / --ro-bind %q /usr/bin/Xvfb --ro-bind "$2/usr/bin/Xvfb" /usr/bin/xvfb-run); echo used >> %q; shift 3; continue\n' "$XS/Xvfb" "$XS/used"
     echo '    fi'
     echo '    args+=("$1"); shift'
     echo 'done'
@@ -519,8 +541,8 @@ ln -s -- "$FLOOR" "$T/floor-link"
 xvfb_before=$(sha256sum < "$FLOOR/usr/bin/Xvfb"); links_before=$(stat -c %h "$FLOOR/usr/bin/Xvfb")
 win_appdir slowx -DLIFETIME=60 -DSELFTEST_RC=3
 stub_xvfb 'sleep 7; exec /usr/bin/xvfb-run "$@"'
-PATH="$XS/bin:$PATH" FLOOR_LAUNCH_SECONDS=15 run "$T/floor-link" 2.39 "$A"
-[ $rc -eq 0 ] && [[ $out == *"launch OK"* ]] && ok "a display that starts 7 s late is waited for" || bad "slow display" "rc=$rc $out"
+rm -f "$XS/used"; PATH="$XS/bin:$PATH" FLOOR_LAUNCH_SECONDS=15 run "$T/floor-link" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"launch OK"* ]] && [ -s "$XS/used" ] && ok "a display that starts 7 s late is waited for" || bad "slow display" "rc=$rc $out"
 # Silent: a real server on :98, paused once it answers, reached through :99's
 # socket. The stub says so in the display log (shown by the check).
 stub_xvfb '/usr/bin/xvfb-run :98 -nolisten tcp & p=$!; until xwininfo -root -display :98 >/dev/null 2>&1; do sleep 0.1; done; kill -STOP $p; ln -s X98 /tmp/.X11-unix/X99; echo "stub: display answered, now paused"; wait $p'

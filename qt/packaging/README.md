@@ -93,8 +93,9 @@ file and fails if any step fails:
    `../…`) or an absolute one (a build-machine path), or has a relative or
    empty entry in its library search path (RPATH/RUNPATH), or an absolute one
    (a build-machine path). `$ORIGIN` entries are fine. One exception: the
-   January SDK's `libdev.so` keeps the absolute entry OBSBOT built it with,
-   as it ships byte-identical. (Each plugin
+   January SDK's `usr/lib/libdev.so.1.0.3` may keep exactly the absolute entry
+   OBSBOT built it with (the build pins that SDK by checksum and ships it
+   unmodified); any other file or entry is refused. (Each plugin
    is opened on its own: a clash between two plugins that bring different
    copies of one library is not covered.) Every bundled
    library must be loaded by one of those runs; a library nothing loads (today

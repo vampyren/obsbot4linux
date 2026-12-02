@@ -28,6 +28,7 @@
 # whose memory map cannot be read during the launch also exits 1: the check
 # cannot tell that from a crash, and either way it does not pass.)
 set -euo pipefail
+unset CDPATH                            # cd must not print or search: paths below are captured
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=floor-lib.sh
@@ -43,8 +44,8 @@ fi
 FLOOR=$1 GLIBC_WANT=$2 TARGET=$3
 LAUNCH_SECONDS=${FLOOR_LAUNCH_SECONDS:-60}   # how long the window may take (tests shorten it)
 SELFTEST_SECONDS=${FLOOR_SELFTEST_SECONDS:-60}  # how long --self-test may take (tests shorten it)
-case $LAUNCH_SECONDS in ''|*[!0-9]*|0) echo "error: FLOOR_LAUNCH_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
-case $SELFTEST_SECONDS in ''|*[!0-9]*|0) echo "error: FLOOR_SELFTEST_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
+case $LAUNCH_SECONDS in ''|*[!0-9]*|0*) echo "error: FLOOR_LAUNCH_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
+case $SELFTEST_SECONDS in ''|*[!0-9]*|0*) echo "error: FLOOR_SELFTEST_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
 FLOOR_ID=ubuntu FLOOR_VERSION=24.04
 EXE_REL=usr/bin/obsbot4linux
 
@@ -126,8 +127,10 @@ done < "$LIST"
 # for every bundled file before any run, whatever a run's own directory would
 # resolve. A needed library named by an absolute path is refused too: it is
 # the build machine's path, and so is an absolute search path entry, with one
-# exception: the January SDK's libdev.so carries one from OBSBOT's build
-# machine, and that file ships byte-identical (pinned by checksum).
+# exception: the January SDK's libdev.so.1.0.3 carries exactly this one from
+# OBSBOT's build machine (the build pins that SDK by checksum and does not
+# modify it). Any other file or entry is refused.
+SDK_BUILD_RUNPATH=/home/qy/workspace/obsbot_device_2026_1_19/obsbot_device/build/rundir/RelWithDebInfo/lib
 # ($ORIGIN, the file's own directory, is fine.)
 for rel in "${!role[@]}"; do
     dyn=$(LC_ALL=C readelf -dW "$APPDIR/$rel" 2>&1) || die "cannot read the dynamic section of $rel"
@@ -142,8 +145,8 @@ for rel in "${!role[@]}"; do
         while IFS= read -r e; do
             case $e in
                 '$ORIGIN'|'$ORIGIN'/*|'${ORIGIN}'|'${ORIGIN}'/*) ;;
-                /*) case $rel in
-                        usr/lib/libdev.so*) ;;   # the January SDK as shipped (see above)
+                /*) case "$rel|$e" in
+                        "usr/lib/libdev.so.1.0.3|$SDK_BUILD_RUNPATH") ;;   # the January SDK as shipped (see above)
                         *) echo "  $rel: library search path has the absolute entry '$e' (a build-machine path; use \$ORIGIN)" >&2; problems=1 ;;
                     esac ;;
                 '') echo "  $rel: library search path ($sp) has an empty entry, which means the working directory" >&2; problems=1 ;;
