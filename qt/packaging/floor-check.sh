@@ -45,7 +45,7 @@ FLOOR=$1 GLIBC_WANT=$2 TARGET=$3
 LAUNCH_SECONDS=${FLOOR_LAUNCH_SECONDS:-60}   # how long the window may take (tests shorten it)
 SELFTEST_SECONDS=${FLOOR_SELFTEST_SECONDS:-60}  # how long --self-test may take (tests shorten it)
 # Whole seconds, no leading zero (shell arithmetic would read it as octal),
-# at most 6 digits (larger values overflow the millisecond arithmetic).
+# at most 6 digits (a conservative cap, about 11 days).
 case $LAUNCH_SECONDS in ''|*[!0-9]*|0*|???????*) echo "error: FLOOR_LAUNCH_SECONDS must be a whole number of seconds (1-999999)" >&2; exit 2 ;; esac
 case $SELFTEST_SECONDS in ''|*[!0-9]*|0*|???????*) echo "error: FLOOR_SELFTEST_SECONDS must be a whole number of seconds (1-999999)" >&2; exit 2 ;; esac
 FLOOR_ID=ubuntu FLOOR_VERSION=24.04
@@ -134,7 +134,7 @@ done < "$LIST"
 # linuxdeploy then only strips it and turns its trailing empty entry into
 # $ORIGIN). Any other file or entry is refused. Adopting another SDK means
 # changing this line and the file name below, with APPROVED_SDK_* in
-# build-appimage.sh.
+# build-appimage.sh and SDK_RP and the file name in tests/test-floor-check.sh.
 SDK_BUILD_RUNPATH=/home/qy/workspace/obsbot_device_2026_1_19/obsbot_device/build/rundir/RelWithDebInfo/lib
 # ($ORIGIN, the file's own directory, is fine.)
 for rel in "${!role[@]}"; do

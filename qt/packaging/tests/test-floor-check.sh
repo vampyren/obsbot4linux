@@ -12,7 +12,9 @@
 set -uo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-CHECK=$(realpath -- "${FLOOR_CHECK:-"$HERE/../floor-check.sh"}")
+# Absolute, symlinks resolved: the check finds floor-lib.sh and floor/ next to itself.
+CHECK=${FLOOR_CHECK:-"$HERE/../floor-check.sh"}
+[ -f "$CHECK" ] && CHECK=$(realpath -- "$CHECK") && [ -n "$CHECK" ] || { echo "error: cannot find the check (FLOOR_CHECK=${FLOOR_CHECK:-})"; exit 2; }
 CC=${CC:-cc}
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
@@ -491,11 +493,16 @@ win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
 SECONDS=0; FLOOR_LAUNCH_SECONDS=60 run "$FLOOR" 2.39 "$A"; took=$SECONDS
 [ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 45 ] &&
     ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
-for lim in 2.5 08 1000000; do
+for lim in 2.5 08 1000000 999999; do
     for var in FLOOR_LAUNCH_SECONDS FLOOR_SELFTEST_SECONDS; do
-        env "$var=$lim" "$CHECK" "$FLOOR" 2.39 "$A" > "$T/lim.out" 2>&1; rc=$?; out=$(cat "$T/lim.out")
-        [ $rc -eq 2 ] && [[ $out == *"$var must be a whole number of seconds"* ]] &&
-            ok "$var='$lim' is refused up front" || bad "limit $var=$lim" "rc=$rc $out"
+        out=$(timeout -k 5 300 env "$var=$lim" "$CHECK" --no-launch "$FLOOR" 2.39 "$A" 2>&1); rc=$?
+        if [ "$lim" = 999999 ]; then
+            [ $rc -ne 2 ] && [[ $out != *"whole number of seconds"* ]] &&
+                ok "$var='$lim' (the largest) is accepted" || bad "limit $var=$lim" "rc=$rc $out"
+        else
+            [ $rc -eq 2 ] && [[ $out == *"$var must be a whole number of seconds"* ]] &&
+                ok "$var='$lim' is refused up front" || bad "limit $var=$lim" "rc=$rc $out"
+        fi
     done
 done
 win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG

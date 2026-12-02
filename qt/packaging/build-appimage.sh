@@ -28,7 +28,8 @@ REPO=$(cd -- "$QT_DIR/.." && pwd)                   # repo root
 # sdk/old/ because sdk/libdev_v2.1.0_8/ now holds the May re-release. The build
 # FAILS if the file is missing, its bytes differ, or the binary links anything
 # else. Adopting another SDK = changing these two lines, deliberately, plus
-# its file name and SDK_BUILD_RUNPATH in floor-check.sh (the release check).
+# its file name and SDK_BUILD_RUNPATH in floor-check.sh (the release check)
+# and SDK_RP in tests/test-floor-check.sh.
 APPROVED_SDK_SONAME=libdev.so.1.0.3
 APPROVED_SDK_SHA256=8c8bc23559e21cd5dad8335b193bf9380ca9496c8a07e171cc255b43f3984b95
 # Where that drop is found. OBSBOT_SDK_ROOT can point elsewhere (another
