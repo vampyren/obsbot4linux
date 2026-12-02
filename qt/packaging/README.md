@@ -49,7 +49,9 @@ replaces the empty last entry of its library search path (RUNPATH) with
 `$ORIGIN`; the code is the approved build's. Adopting a different
 SDK means changing those two pinned lines on purpose, and the SDK's file name
 and build search path (`SDK_BUILD_RUNPATH`) in `floor-check.sh` and
-`SDK_RP` and the file name in `tests/test-floor-check.sh`.
+`SDK_RP` and the file name in `tests/test-floor-check.sh`, and the docs that
+quote the file name or checksum (this section, `docs/INSTALL.md`,
+`docs/dev/RELEASING.md`).
 
 ### Runtime ceilings and host libraries (issue #15)
 Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script) and

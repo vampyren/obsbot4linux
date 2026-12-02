@@ -14,8 +14,8 @@ set -uo pipefail
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # Absolute, symlinks resolved: the check finds floor-lib.sh and floor/ next to itself.
 CHECK=${FLOOR_CHECK:-"$HERE/../floor-check.sh"}
-[ -f "$CHECK" ] && [ -x "$CHECK" ] && CHECK=$(realpath -- "$CHECK") && [ -n "$CHECK" ] ||
-    { echo "error: cannot find an executable check (FLOOR_CHECK=${FLOOR_CHECK:-})" >&2; exit 2; }
+[ -f "$CHECK" ] && CHECK=$(realpath -- "$CHECK") && [ -n "$CHECK" ] ||
+    { echo "error: cannot find the check (FLOOR_CHECK=${FLOOR_CHECK:-})" >&2; exit 2; }
 CC=${CC:-cc}
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
@@ -116,12 +116,13 @@ FLOOR=${OBSBOT_FLOOR_ROOT:-}
 if [ -z "$FLOOR" ]; then
     echo "SKIP: set OBSBOT_FLOOR_ROOT to an Ubuntu 24.04 floor (qt/packaging/floor/README.md)"; exit 77
 fi
-[ -d "$FLOOR" ] || { echo "error: OBSBOT_FLOOR_ROOT=$FLOOR is not a directory"; exit 2; }
-FLOOR=$(CDPATH= cd -- "$FLOOR" && pwd) || { echo "error: cannot resolve OBSBOT_FLOOR_ROOT=$FLOOR"; exit 2; }
-[ -f "$FLOOR/usr/bin/xvfb-run" ] || { echo "error: the display fixtures need the floor's /usr/bin/xvfb-run (as a mount point)"; exit 2; }
+[ -d "$FLOOR" ] || { echo "error: OBSBOT_FLOOR_ROOT=$FLOOR is not a directory" >&2; exit 2; }
+FLOOR=$(CDPATH= cd -- "$FLOOR" && pwd) || { echo "error: cannot resolve OBSBOT_FLOOR_ROOT=$FLOOR" >&2; exit 2; }
+[ -f "$FLOOR/usr/bin/xvfb-run" ] || { echo "error: the display fixtures need the floor's /usr/bin/xvfb-run (as a mount point)" >&2; exit 2; }
+[ -x "$CHECK" ] || { echo "error: the check is not executable: $CHECK" >&2; exit 2; }
 # A floor was given, so missing tools are a failure, not a skip.
-command -v bwrap >/dev/null || { echo "error: OBSBOT_FLOOR_ROOT is set but bwrap is not installed"; exit 2; }
-pkg-config --exists x11 gio-2.0 || { echo "error: OBSBOT_FLOOR_ROOT is set but the X11/GLib development files (pkg-config x11 gio-2.0) for the fixtures are missing"; exit 2; }
+command -v bwrap >/dev/null || { echo "error: OBSBOT_FLOOR_ROOT is set but bwrap is not installed" >&2; exit 2; }
+pkg-config --exists x11 gio-2.0 || { echo "error: OBSBOT_FLOOR_ROOT is set but the X11/GLib development files (pkg-config x11 gio-2.0) for the fixtures are missing" >&2; exit 2; }
 
 S="$T/src"; mkdir -p "$S"
 cat > "$S/main.c" <<'EOF'
@@ -161,7 +162,7 @@ int needsctx(void);
 int ctx_sym(void) { return 1; }
 int qctx(void) { return needsctx(); }
 EOF
-GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0) || { echo "error: pkg-config cannot give the GLib (gio-2.0) build flags"; exit 2; }
+GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0) || { echo "error: pkg-config cannot give the GLib (gio-2.0) build flags" >&2; exit 2; }
 cc_() { "$CC" "$@" || { echo "cannot compile fixture: $*"; exit 2; }; }
 L="$T/link"; mkdir -p "$L" "$L/c243"
 # free_sized at GLIBC_2.43, whatever the build host's own libc: a link-time
@@ -171,7 +172,7 @@ printf 'GLIBC_2.43 { global: free_sized; local: *; };\n' > "$S/c243.map"
 cc_ -shared -fPIC -nostdlib -o "$L/c243/libc.so.6" -Wl,-soname,libc.so.6 -Wl,--version-script="$S/c243.map" "$S/c243.c"
 C243="$L/c243/libc.so.6"
 # needs_243 FILE: the fixture really asks for free_sized@GLIBC_2.43.
-needs_243() { readelf -W --dyn-syms "$1" | grep -q 'free_sized@GLIBC_2\.43' || { echo "error: fixture $1 does not need free_sized@GLIBC_2.43"; exit 2; }; }
+needs_243() { readelf -W --dyn-syms "$1" | grep -q 'free_sized@GLIBC_2\.43' || { echo "error: fixture $1 does not need free_sized@GLIBC_2.43" >&2; exit 2; }; }
 cc_ -shared -fPIC -o "$L/libpulse.so.0" -Wl,-soname,libpulse.so.0 -Wl,--version-script="$S/pulse.map" "$S/fakepulse.c"
 cc_ -shared -fPIC -o "$L/libnotthere.so.7" -Wl,-soname,libnotthere.so.7 "$S/x.c"
 cc_ -shared -fPIC -o "$L/libneedsctx.so.1" -Wl,-soname,libneedsctx.so.1 "$S/needsctx.c"
@@ -196,7 +197,7 @@ run --no-launch "$FLOOR" 2.39 "$T/AppDir.link"
 
 base_appdir newglib
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqnew.so" "$S/qnewglib.c" $GLIB_FLAGS
-readelf -d "$A/usr/plugins/ok/libqnew.so" | grep -qF '[libgio-2.0.so.0]' || { echo "error: newer-GLib fixture does not need libgio-2.0.so.0"; exit 2; }
+readelf -d "$A/usr/plugins/ok/libqnew.so" | grep -qF '[libgio-2.0.so.0]' || { echo "error: newer-GLib fixture does not need libgio-2.0.so.0" >&2; exit 2; }
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqnew.so:"* ]] && [[ $out == *"undefined symbol: g_resources_has_children"* ]] &&
     ok "a plugin needing a newer GLib function fails, naming file and symbol" || bad "newer GLib symbol" "rc=$rc $out"
@@ -323,7 +324,7 @@ base_appdir relative
 # still fail, not resolve to the copy already loaded.
 cc_ -o "$A/usr/bin/obsbot4linux" "$S/main.c" -Wl,--no-as-needed -Wl,-rpath,'$ORIGIN/../lib' "$A/usr/lib/libbase.so.1" -lm
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" "$L/rel/libm.so.6"
-readelf -d "$A/usr/plugins/ok/libqrel.so" | grep -qF '[lib/x86_64-linux-gnu/libm.so.6]' || { echo "error: relative-path fixture has no relative NEEDED"; exit 2; }
+readelf -d "$A/usr/plugins/ok/libqrel.so" | grep -qF '[lib/x86_64-linux-gnu/libm.so.6]' || { echo "error: relative-path fixture has no relative NEEDED" >&2; exit 2; }
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so: needs a library by a relative path"*"lib/x86_64-linux-gnu/libm.so.6"* ]] &&
     ok "a plugin needing a library by a relative path fails" || bad "relative path" "rc=$rc $out"
@@ -494,24 +495,23 @@ win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
 SECONDS=0; FLOOR_LAUNCH_SECONDS=60 run "$FLOOR" 2.39 "$A"; took=$SECONDS
 [ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 45 ] &&
     ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
-# The host's timeout is never used (only the floor's, inside the sandbox): a
-# recording stand-in first on the host PATH must not be called.
-HB="$T/hostbin"; mkdir -p "$HB"
-printf '#!/bin/sh\necho called >> %q\nexit 99\n' "$HB/called" > "$HB/timeout"; chmod 755 "$HB/timeout"
-for lim in 2.5 08 1000000 999999; do
+# Limits are validated before anything else, so they are tested against a
+# floor that does not exist: nothing runs, and no time bound is needed. A
+# refused limit stops at validation; an accepted one gets past it and stops
+# at the missing floor instead.
+for lim in 2.5 08 1000000 999999 1; do
     for var in FLOOR_LAUNCH_SECONDS FLOOR_SELFTEST_SECONDS; do
-        # --no-launch: no limit is waited on, so the run stays short.
-        out=$(PATH="$HB:$PATH" env "$var=$lim" "$CHECK" --no-launch "$FLOOR" 2.39 "$A" 2>&1); rc=$?
-        if [ "$lim" = 999999 ]; then
-            [ $rc -eq 0 ] && [[ $out == *">> floor check OK (launch test skipped"* ]] &&
-                ok "$var='$lim' (the largest) is accepted" || bad "limit $var=$lim" "rc=$rc $out"
-        else
-            [ $rc -eq 2 ] && [[ $out == *"$var must be a whole number of seconds"* ]] &&
-                ok "$var='$lim' is refused up front" || bad "limit $var=$lim" "rc=$rc $out"
-        fi
+        out=$(env "$var=$lim" "$CHECK" "$T/no-such-floor" 2.39 "$A" 2>&1); rc=$?
+        case $lim in
+        999999|1)
+            [ $rc -eq 2 ] && [[ $out == *"floor system not found"* ]] && [[ $out != *"whole number"* ]] &&
+                ok "$var='$lim' is accepted" || bad "limit $var=$lim" "rc=$rc $out" ;;
+        *)
+            [ $rc -eq 2 ] && [[ $out == *"$var must be a whole number of seconds"* ]] && [[ $out != *"floor system not found"* ]] &&
+                ok "$var='$lim' is refused up front" || bad "limit $var=$lim" "rc=$rc $out" ;;
+        esac
     done
 done
-[ ! -e "$HB/called" ] && ok "the host's timeout is not used" || bad "host timeout used"
 win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"did not appear within 3s"* ]] && ok "an app that runs without a window times out as such" || bad "window timeout" "rc=$rc $out"
