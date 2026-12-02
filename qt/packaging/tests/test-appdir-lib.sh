@@ -56,6 +56,15 @@ mkdir -p "$T/sdk-new"; cp "$SDK/libdev.so.1.0.0" "$T/sdk-new/"
 bundle_sdk "$A" "$T/sdk-new" >/dev/null 2>"$T/err" && bad "linked soname absent from SDK dir must fail" ||
     { grep -q 'links libdev.so.1.0.3' "$T/err" && ok "linked soname absent from the SDK dir fails" || bad "absent message" "$(cat "$T/err")"; }
 
+# --- approved-SDK pin ------------------------------------------------------------
+H103=$(sha256sum < "$SDK/libdev.so.1.0.3" | cut -d' ' -f1)
+verify_approved_sdk "$SDK" libdev.so.1.0.3 "$H103" 2>/dev/null && ok "approved SDK with matching bytes passes" || bad "approved SDK passes"
+if verify_approved_sdk "$SDK" libdev.so.1.0.3 0000 2>"$T/err"; then bad "different SDK bytes must fail"
+else grep -q 'is not the approved OBSBOT SDK' "$T/err" && grep -q "found    sha256 $H103" "$T/err" &&
+    ok "different SDK bytes fail, showing both hashes" || bad "different-bytes message" "$(cat "$T/err")"; fi
+if verify_approved_sdk "$T/sdk-new" libdev.so.1.0.3 "$H103" 2>"$T/err"; then bad "missing approved SDK must fail"
+else grep -q 'approved OBSBOT SDK libdev.so.1.0.3 not found' "$T/err" && ok "missing approved SDK fails clearly" || bad "missing message" "$(cat "$T/err")"; fi
+
 # --- host-provided removal + orphan pruning --------------------------------------
 # Chain like the real one: Qt Multimedia -> libpulse -> libpulsecommon -> libsndfile
 # -> libFLAC -> libogg; libogg is also needed by a library we keep.

@@ -284,8 +284,11 @@ camera firmware are a matched pair:
    `CMAKE_HOME_DIRECTORY` also points at the old path, so a rebuild cannot fix it in place.
 2. ~~Make `qt/packaging/build-appimage.sh` soname-derived.~~ **Done (issue #15):**
    the script now bundles exactly the SDK library the binary links and fails if
-   any other `libdev.so*` ends up in the AppDir. `OBSBOT_SDK_ROOT` (script) /
-   `-DSDK_ROOT` (CMake) pick the drop.
+   any other `libdev.so*` ends up in the AppDir. It also pins the approved SDK
+   (`APPROVED_SDK_SONAME` / `APPROVED_SDK_SHA256`, default drop `sdk/old/`), so
+   adopting the May build means changing those lines and following this list.
+   `-DSDK_ROOT` (CMake) picks the drop for source builds, whose default is still
+   `sdk/libdev_v2.1.0_8/` — the May drop.
 3. **Consider deleting the retained `libdev.so.1.0.3`** from the drop. That restores the safety
    net: a stale binary then fails loudly instead of loading a four-month-old library.
 4. **Re-test gesture control on hardware** — the only command this app sends whose ID moved.

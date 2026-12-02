@@ -29,9 +29,12 @@ the QML modules to include) → prunes host-provided libraries → checks the gl
 ceiling → installs `AppRun` → emits the AppImage. It downloads `linuxdeploy`,
 `linuxdeploy-plugin-qt` and `appimagetool` into `qt/packaging/tools/` on first run.
 
-**Which SDK drop:** `sdk/libdev_v2.1.0_8/` by default; pick another with
-`OBSBOT_SDK_ROOT=/path/to/libdev_v2.1.0_8`. Exactly one SDK library ships — the one
-the binary links — and the build fails otherwise.
+**Which SDK:** only the approved build ships — currently the January 2026
+`libdev.so.1.0.3`, pinned by name and SHA-256 (`APPROVED_SDK_*` in the script),
+read from `sdk/old/libdev_v2.1.0_8/` by default (`OBSBOT_SDK_ROOT` points
+elsewhere). The build fails if that file is missing or different, if the binary
+links another SDK library, or if any other `libdev.so*` ends up in the AppDir.
+Adopting a different SDK means changing those two pinned lines on purpose.
 
 ### Runtime ceilings and host libraries (issue #15)
 Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script) and

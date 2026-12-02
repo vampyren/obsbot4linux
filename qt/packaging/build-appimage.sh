@@ -8,8 +8,7 @@
 # startup (offline) and explains anything missing.
 #
 # Usage:
-#   qt/packaging/build-appimage.sh
-#   OBSBOT_SDK_ROOT=/path/to/libdev_v2.1.0_8 qt/packaging/build-appimage.sh
+#   qt/packaging/build-appimage.sh          # approved SDK (see APPROVED_SDK_* below)
 #
 # Qt discovery: uses `qmake`/`qmake6` from PATH by default. To build against a
 # non-PATH Qt (e.g. the sandbox aqt install), set QMAKE and CMAKE_PREFIX_PATH:
@@ -22,11 +21,26 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)   # qt/packaging
 . "$HERE/appdir-lib.sh"
 QT_DIR=$(cd -- "$HERE/.." && pwd)                   # qt/
 REPO=$(cd -- "$QT_DIR/.." && pwd)                   # repo root
-# OBSBOT SDK drop to build against. Default: the repo-local sdk/libdev_v2.1.0_8.
-# Override to pick another drop, e.g. the January build kept in sdk/old/:
-#   OBSBOT_SDK_ROOT="$PWD/sdk/old/libdev_v2.1.0_8" qt/packaging/build-appimage.sh
-SDK_ROOT=$(cd -- "${OBSBOT_SDK_ROOT:-$REPO/sdk/libdev_v2.1.0_8}" && pwd)
+# --- the approved OBSBOT SDK ---------------------------------------------------
+# Release builds ship ONLY this exact SDK library. Decision 2026-09-06: stay on
+# the January 2026 build (docs/dev/SDK_REDROP_2026-05.md §9). Its drop lives in
+# sdk/old/ because sdk/libdev_v2.1.0_8/ now holds the May re-release. The build
+# FAILS if the file is missing, its bytes differ, or the binary links anything
+# else. Adopting another SDK = changing these two lines, deliberately.
+APPROVED_SDK_SONAME=libdev.so.1.0.3
+APPROVED_SDK_SHA256=8c8bc23559e21cd5dad8335b193bf9380ca9496c8a07e171cc255b43f3984b95
+# Where that drop is found. OBSBOT_SDK_ROOT can point elsewhere (another
+# checkout's copy, say), but the file there must still be the approved one.
+SDK_ROOT_DEFAULT="$REPO/sdk/old/libdev_v2.1.0_8"
+SDK_ROOT_REQ=${OBSBOT_SDK_ROOT:-$SDK_ROOT_DEFAULT}
+if [ ! -d "$SDK_ROOT_REQ" ]; then
+    echo "error: OBSBOT SDK drop not found at $SDK_ROOT_REQ" >&2
+    echo "       (the approved January build is expected in sdk/old/; see docs/INSTALL.md)" >&2
+    exit 1
+fi
+SDK_ROOT=$(cd -- "$SDK_ROOT_REQ" && pwd)
 SDK_LIB="$SDK_ROOT/linux/x86_64-release"
+verify_approved_sdk "$SDK_LIB" "$APPROVED_SDK_SONAME" "$APPROVED_SDK_SHA256"
 
 BUILD="$QT_DIR/build-appimage"
 APPDIR="$QT_DIR/AppDir"
@@ -81,7 +95,11 @@ DESTDIR="$APPDIR" cmake --install "$BUILD" --prefix /usr
 
 # --- bundle the OBSBOT SDK: exactly the library the binary links ------------
 SDK_SONAME=$(bundle_sdk "$APPDIR" "$SDK_LIB")
-echo ">> SDK library: $SDK_SONAME"
+if [ "$SDK_SONAME" != "$APPROVED_SDK_SONAME" ]; then
+    echo "error: the binary links $SDK_SONAME, not the approved $APPROVED_SDK_SONAME" >&2
+    exit 1
+fi
+echo ">> SDK library: $SDK_SONAME (approved, sha256 ${APPROVED_SDK_SHA256:0:16}…)"
 
 # --- Qt plugin config: scan our QML so the right modules are bundled --------
 export QML_SOURCES_PATHS="$QT_DIR/qml"

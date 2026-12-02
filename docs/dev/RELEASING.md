@@ -45,10 +45,9 @@ This AppImage bundles OBSBOT's proprietary `libdev.so` SDK for out-of-the-box co
 3. Verify `dist/OBSBOT4Linux-x86_64.AppImage` is built FROM the merged commit
    (check the packed version string: `strings -e l` on the extracted binary)
    and passes `--self-test`. The build log must show `glibc ceiling check OK`
-   and `>> SDK library: libdev.so.1.0.3` — while the 2026-09-06 decision to stay
-   on the January SDK stands, build with
-   `OBSBOT_SDK_ROOT="$PWD/sdk/old/libdev_v2.1.0_8"` (`sdk/libdev_v2.1.0_8/` now
-   holds the May drop; see `docs/dev/SDK_REDROP_2026-05.md`).
+   and `>> SDK library: libdev.so.1.0.3 (approved, …)`. The script pins the
+   approved SDK (the January build, decision 2026-09-06; see
+   `docs/dev/SDK_REDROP_2026-05.md`) and fails on anything else.
 4. `gh release create vX.Y.Z dist/OBSBOT4Linux-x86_64.AppImage` with the title
    and body per the template above.
 5. Delete the feature branch (local + remote).

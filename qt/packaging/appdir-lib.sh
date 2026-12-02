@@ -41,6 +41,23 @@ sdk_soname() {
     printf '%s\n' "$n"
 }
 
+# verify_approved_sdk SDK_LIB_DIR SONAME SHA256: the approved SDK library is
+# present in SDK_LIB_DIR with exactly these bytes. Says which check failed.
+verify_approved_sdk() {
+    local f="$1/$2" got
+    if [ ! -f "$f" ]; then
+        echo "error: approved OBSBOT SDK $2 not found in $1" >&2
+        return 1
+    fi
+    got=$(sha256sum < "$f" | cut -d' ' -f1)
+    if [ "$got" != "$3" ]; then
+        echo "error: $f is not the approved OBSBOT SDK build" >&2
+        echo "       expected sha256 $3" >&2
+        echo "       found    sha256 $got" >&2
+        return 1
+    fi
+}
+
 # bundle_sdk APPDIR SDK_LIB_DIR: copy exactly the SDK library the binary links —
 # never a hard-coded file name: an SDK drop can ship several libdev builds.
 bundle_sdk() {
