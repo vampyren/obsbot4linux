@@ -169,8 +169,9 @@ QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
 # Running, not exited and not a zombie waiting to be reaped.
 alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]; }
-win=''; i=0
-while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ] && alive; do
+win=''; i=0; gone=0
+while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ]; do
+    alive || { gone=1; break; }         # why the wait ended is recorded here, once
     for id in $(xwininfo -root -tree 2>/dev/null | awk '/"OBSBOT/ { print $1 }'); do
         info=$(xwininfo -id "$id" 2>/dev/null)
         w=$(printf '%s\n' "$info" | awk '/Width:/ { print $2 }')
@@ -178,7 +179,7 @@ while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ] && alive; do
     done
     [ -n "$win" ] || { sleep 0.5; i=$((i+1)); }
 done
-[ -n "$win" ] || alive || echo exited > /srv/exited
+[ $gone -eq 0 ] || echo exited > /srv/exited
 if [ -n "$win" ]; then
     echo "$win" > /srv/window
     sleep 4                             # let QML finish loading

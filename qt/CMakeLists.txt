@@ -128,8 +128,9 @@ if(BUILD_TESTS)
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --unit)
     set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight appimage_appdir_lib
                          appimage_floor_parse PROPERTIES TIMEOUT 60)
-    # The loader check itself, against Ubuntu 24.04: runs only when
-    # OBSBOT_FLOOR_ROOT names a floor system (packaging/floor/README.md), else SKIPPED.
+    # The loader check itself, against Ubuntu 24.04 (packaging/floor/README.md):
+    # OBSBOT_FLOOR_ROOT unset → SKIPPED; set but not a directory, or bwrap/X11/GLib
+    # development files missing → FAILED.
     add_test(NAME appimage_floor_loader
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --floor)
     set_tests_properties(appimage_floor_loader PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)

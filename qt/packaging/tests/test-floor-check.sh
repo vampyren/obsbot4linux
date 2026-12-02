@@ -76,6 +76,9 @@ ${tab}/lib64/ld-linux-x86-64.so.2 (0x0000700000003000)
         floor_system_path "$p" && sys+=y || sys+=n
     done
     [ "$sys" = yyyynnn ] && ok "system library locations recognised, others not" || bad "system paths" "$sys"
+    # The --floor harness itself: a floor that is set but missing is an error.
+    hout=$(OBSBOT_FLOOR_ROOT="$T/no-such-floor" bash "$0" --floor 2>&1); hrc=$?
+    [ $hrc -eq 2 ] && [[ $hout == *"is not a directory"* ]] && ok "--floor with a missing floor fails (exit 2), not a skip" || bad "missing floor harness" "rc=$hrc $hout"
     done_ ;;
 --floor) ;;
 *) echo "usage: test-floor-check.sh --unit | --floor" >&2; exit 2 ;;
@@ -226,8 +229,8 @@ run --no-launch "$FLOOR" 2.39 "$T/AppDir.noexe"
 # --- the launch step, with a stand-in app that opens a real X window ------------
 # The launch step: no AppRun here, so no window — it must fail, not pass.
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"loader check OK"* ]] && [[ $out == *"did not open its window"* ]] &&
-    ok "the launch step fails when no window appears" || bad "launch without window" "rc=$rc $out"
+[ $rc -eq 1 ] && [[ $out == *"loader check OK"* ]] && [[ $out == *"exited before showing its window"* ]] &&
+    ok "the launch step fails when the launcher cannot start" || bad "launch without AppRun" "rc=$rc $out"
 
 cat > "$S/win.c" <<'EOF2'
 #include <X11/Xlib.h>
@@ -240,6 +243,10 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--self-test") == 0) return SELFTEST_RC;
 #ifdef NO_WINDOW
     return 1;                                /* crashes before showing a window */
+#endif
+#ifdef HANG
+    sleep(LIFETIME);                         /* runs, never shows a window */
+    return 0;
 #endif
     Display *d = XOpenDisplay(0);
     if (!d) return 2;
@@ -271,9 +278,12 @@ FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"was not running 4 seconds after its window appeared"* ]] &&
     ok "an app that dies soon after its window appears fails" || bad "launch then crash" "rc=$rc $out"
 win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
-SECONDS=0; FLOOR_LAUNCH_SECONDS=30 run "$FLOOR" 2.39 "$A"; took=$SECONDS
-[ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 20 ] &&
+SECONDS=0; FLOOR_LAUNCH_SECONDS=120 run "$FLOOR" 2.39 "$A"; took=$SECONDS
+[ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 60 ] &&
     ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
+win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG
+FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
+[ $rc -eq 1 ] && [[ $out == *"did not appear within 3s"* ]] && ok "an app that runs without a window times out as such" || bad "window timeout" "rc=$rc $out"
 win_appdir data -DLIFETIME=60 -DSELFTEST_RC=3 -DMAP_DATA
 mkdir -p "$A/usr/share"; head -c 4096 /dev/zero > "$A/usr/share/fixture data.dat"
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
