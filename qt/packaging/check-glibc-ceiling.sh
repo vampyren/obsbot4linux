@@ -75,9 +75,16 @@ tag_family() {
 }
 
 # Print the GLIBC/GLIBCXX/CXXABI/GCC tags in the version-needs section, one per line.
+# Exit 3 when the dynamic table declares version needs (DT_VERNEED, read via the
+# program headers) but readelf -V shows no version-needs section: e.g. a binary
+# stripped of its section headers still makes the loader enforce GLIBC_2.43.
 glibc_tags() {
-    local out
+    local out dyn
     out=$(LC_ALL=C "$READELF" -V -W -- "$1" 2>&1) || { echo "error: $READELF failed on $1" >&2; return 2; }
+    if ! printf '%s\n' "$out" | grep -q '^Version needs section'; then
+        dyn=$(LC_ALL=C "$READELF" -d -W -- "$1" 2>/dev/null) || true
+        if printf '%s\n' "$dyn" | grep -q '(VERNEED)'; then return 3; fi
+    fi
     printf '%s\n' "$out" | awk '
         /^Version needs section/      { inneed = 1; next }
         /^Version (definition|symbols) section/ { inneed = 0; next }
@@ -97,7 +104,11 @@ while IFS= read -r -d '' f; do
     is_elf "$f" || continue
     nfiles=$((nfiles + 1))
     rel=${f#"$DIR"/}
-    tags=$(glibc_tags "$f") || exit 2
+    rc=0; tags=$(glibc_tags "$f") || rc=$?
+    if [ $rc -eq 3 ]; then
+        failures+=("$rel: declares version requirements the checker cannot read (no section headers?) — cannot prove the ceilings")
+        continue
+    elif [ $rc -ne 0 ]; then exit 2; fi
     declare -A fmax=() ftag=()
     while IFS= read -r tag; do
         [ -n "$tag" ] || continue

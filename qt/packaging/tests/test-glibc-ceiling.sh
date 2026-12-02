@@ -186,6 +186,25 @@ READELF="$T/stub/readelf" run "$T/tagdir" 2.39
 [ $rc -eq 2 ] && ok "readelf failure is an error (exit 2)" || bad "readelf failure is an error" "rc=$rc err=$err"
 
 # 12. Usage errors.
+# A binary stripped of its section headers still makes the loader enforce its
+# version needs (DT_VERNEED via program headers); the checker must not read
+# that as "no requirement". Same bytes before and after stripping.
+mkdir -p "$T/nosh-before" "$T/nosh-after" "$T/nosh-unversioned"
+echo 'int main(void){return 0;}' > "$T/m.c"
+"$CC" -o "$T/nosh-before/prog" "$T/puts.c" "$T/m.c" || { echo "cannot compile fixtures"; exit 2; }
+cp "$T/nosh-before/prog" "$T/nosh-after/prog"
+if strip --strip-section-headers "$T/nosh-after/prog" 2>/dev/null; then
+    run "$T/nosh-before" 2.39
+    [ $rc -eq 0 ] && ok "sectioned binary within the ceiling passes" || bad "sectioned binary" "rc=$rc err=$err"
+    run "$T/nosh-after" 2.39
+    [ $rc -eq 1 ] && [[ $err == *"prog: declares version requirements the checker cannot read"* ]] &&
+        ok "the same binary without section headers fails closed, naming it" || bad "no-section-headers bypass" "rc=$rc err=$err"
+    "$CC" -nostdlib -shared -o "$T/nosh-unversioned/libplain.so" "$T/relr.c" 2>/dev/null &&
+        strip --strip-section-headers "$T/nosh-unversioned/libplain.so" 2>/dev/null
+    run "$T/nosh-unversioned" 2.39
+    [ $rc -eq 0 ] && ok "a truly unversioned ELF without section headers still passes" || bad "unversioned no-sh" "rc=$rc err=$err"
+else echo "skip - strip --strip-section-headers unsupported by this binutils"; fi
+
 run "$T/does-not-exist" 2.39; [ $rc -eq 2 ] && ok "missing dir is a usage error" || bad "missing dir" "rc=$rc"
 run "$T/low" two;             [ $rc -eq 2 ] && ok "bad ceiling is a usage error" || bad "bad ceiling" "rc=$rc"
 

@@ -48,6 +48,10 @@ pkg_hint() {
             printf '    Arch / CachyOS / Manjaro:  sudo pacman -S libxkbcommon-x11\n'
             printf '    Debian / Ubuntu / Mint:    sudo apt install libxkbcommon-x11-0\n'
             printf '    Fedora:                    sudo dnf install libxkbcommon-x11\n' ;;
+        libstdc++.so*|libgcc_s.so*)
+            printf '    Arch / CachyOS / Manjaro:  sudo pacman -S gcc-libs\n'
+            printf '    Debian / Ubuntu / Mint:    sudo apt install libstdc++6 libgcc-s1\n'
+            printf '    Fedora:                    sudo dnf install libstdc++ libgcc\n' ;;
         libGL.so*|libGLX.so*|libOpenGL.so*|libEGL.so*)
             printf '    Arch / CachyOS / Manjaro:  sudo pacman -S libglvnd mesa\n'
             printf '    Debian / Ubuntu / Mint:    sudo apt install libgl1 libegl1 libopengl0\n'
@@ -98,7 +102,9 @@ $(pkg_hint "$lib")
   glibc cannot be installed separately: use a newer release of your distribution,
   or build from source (see docs/INSTALL.md)." ;;
             *)
-                entry="  System library too old: ${lib##*/} lacks $tag (needed by ${by#"$HERE"/})" ;;
+                entry="  System library too old: ${lib##*/} lacks $tag (needed by ${by#"$HERE"/})
+  Update it (a newer distribution release may be needed); it comes from:
+$(pkg_hint "${lib##*/}")" ;;
         esac
         case $report in *"$entry"*) continue ;; esac
         report="$report$entry
@@ -141,14 +147,16 @@ preflight() {
 # environment rule: inside the AppImage, unset or wayland* QT_QPA_PLATFORM becomes
 # xcb, and OBSBOT_QT_PLATFORM overrides it. With arguments (--self-test, --help,
 # Qt's -platform, ...) this one check is skipped rather than re-parsing them: Qt
-# still reports a missing xcb library itself.
+# still reports a missing xcb library itself. Only when xcb is the SOLE platform
+# ("xcb" or "xcb:options"): for a list such as "xcb;offscreen" Qt falls back by
+# itself, so refusing would be wrong.
 check_xcb=0
 if [ $# -eq 0 ]; then
     if [ -n "${OBSBOT_QT_PLATFORM:-}" ]; then plat=$OBSBOT_QT_PLATFORM
     else
         case ${QT_QPA_PLATFORM:-} in ''|*wayland*) plat=xcb ;; *) plat=$QT_QPA_PLATFORM ;; esac
     fi
-    case $plat in xcb*) check_xcb=1 ;; esac
+    case $plat in xcb|xcb:*) check_xcb=1 ;; esac
 fi
 
 [ "${OBSBOT4LINUX_SKIP_PREFLIGHT:-0}" = 1 ] || preflight

@@ -56,6 +56,18 @@ mkdir -p "$T/sdk-new"; cp "$SDK/libdev.so.1.0.0" "$T/sdk-new/"
 bundle_sdk "$A" "$T/sdk-new" >/dev/null 2>"$T/err" && bad "linked soname absent from SDK dir must fail" ||
     { grep -q 'links libdev.so.1.0.3' "$T/err" && ok "linked soname absent from the SDK dir fails" || bad "absent message" "$(cat "$T/err")"; }
 
+# The whole AppDir counts: a second SDK in a plugin folder fails too.
+fresh_appdir sdk-nested
+mkdir -p "$A/usr/lib" "$A/usr/plugins/camera"
+cp "$SDK/libdev.so.1.0.3" "$A/usr/lib/"
+assert_single_sdk "$A" libdev.so.1.0.3 2>/dev/null && ok "SDK only at usr/lib passes" || bad "single SDK at usr/lib"
+cp "$SDK/libdev.so.1.0.0" "$A/usr/plugins/camera/"
+if assert_single_sdk "$A" libdev.so.1.0.3 2>"$T/err"; then bad "nested second SDK must fail"
+else grep -q 'usr/plugins/camera/libdev.so.1.0.0' "$T/err" && ok "a second SDK in a plugin folder fails, naming it" ||
+    bad "nested SDK message" "$(cat "$T/err")"; fi
+rm "$A/usr/plugins/camera/libdev.so.1.0.0"; mv "$A/usr/lib/libdev.so.1.0.3" "$A/usr/plugins/camera/"
+assert_single_sdk "$A" libdev.so.1.0.3 2>/dev/null && bad "SDK outside usr/lib must fail" || ok "the one SDK must be at usr/lib"
+
 # --- approved-SDK pin ------------------------------------------------------------
 H103=$(sha256sum < "$SDK/libdev.so.1.0.3" | cut -d' ' -f1)
 verify_approved_sdk "$SDK" libdev.so.1.0.3 "$H103" 2>/dev/null && ok "approved SDK with matching bytes passes" || bad "approved SDK passes"
@@ -84,8 +96,16 @@ so "$A/usr/plugins/x/libkeep.so" libkeep.so "$L/libogg.so.0" "$L/libopus.so.0.9.
 
 out=$(remove_host_provided "$A")
 gone=1; for f in libglib-2.0.so.0 libpulse.so.0 libpulsecommon-16.1.so; do [ -e "$L/$f" ] && gone=0; done
-[ $gone -eq 1 ] && [[ $out == *"removed libpulsecommon-16.1.so"* ]] &&
+[ $gone -eq 1 ] && [[ $out == *"removed usr/lib/libpulsecommon-16.1.so"* ]] &&
     ok "host-provided GLib + PulseAudio client removed (versioned pulsecommon too)" || bad "host-provided removal" "$out; $(ls "$L")"
+
+# Host-provided copies are removed (and recorded) wherever they are.
+mkdir -p "$A/usr/plugins/camera"; so "$A/usr/plugins/camera/libglib-2.0.so.0" libglib-2.0.so.0
+record_host_exports "$A" "$T/exports-nested"
+grep -q '^libglib-2.0.so.0 f$' "$T/exports-nested" && ok "a nested host-provided copy is recorded" || bad "nested recorded" "$(cat "$T/exports-nested")"
+out2=$(remove_host_provided "$A")
+[ ! -e "$A/usr/plugins/camera/libglib-2.0.so.0" ] && [[ $out2 == *"removed usr/plugins/camera/libglib-2.0.so.0"* ]] &&
+    ok "a nested host-provided copy is removed too" || bad "nested host lib" "$out2"
 
 out=$(prune_orphans "$A")
 left=$(ls "$L" | tr '\n' ' ')

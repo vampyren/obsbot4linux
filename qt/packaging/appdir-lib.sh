@@ -81,23 +81,34 @@ bundle_sdk() {
 }
 
 # assert_single_sdk APPDIR SONAME: the only libdev.so* in usr/lib is SONAME.
+# Searches the WHOLE AppDir (files and symlinks): a second SDK in a plugin
+# folder would be just as loadable.
 assert_single_sdk() {
     local files
-    files=$(find "$1/usr/lib" -maxdepth 1 -name 'libdev.so*' -printf '%f\n' | sort)
-    if [ "$files" != "$2" ]; then
-        echo "error: bundled SDK files [$(printf '%s ' $files)] != linked soname [$2]" >&2
+    files=$(find "$1" \( -type f -o -type l \) -name 'libdev.so*' -printf '%P\n' | sort)
+    if [ "$files" != "usr/lib/$2" ]; then
+        echo "error: bundled SDK files [$(printf '%s ' $files)] != the linked soname at [usr/lib/$2]" >&2
         return 1
     fi
 }
 
-# remove_host_provided APPDIR: delete the HOST_PROVIDED_LIBS copies.
+# host_provided_files APPDIR: every file or symlink anywhere in the AppDir whose
+# name matches HOST_PROVIDED_LIBS, NUL-separated.
+host_provided_files() {
+    local pat args=()
+    for pat in "${HOST_PROVIDED_LIBS[@]}"; do args+=(-o -name "$pat"); done
+    find "$1" \( -type f -o -type l \) \( "${args[@]:1}" \) -print0
+}
+
+# remove_host_provided APPDIR: delete the HOST_PROVIDED_LIBS copies, wherever
+# they are in the AppDir, then verify none is left.
 remove_host_provided() {
-    local pat f
-    for pat in "${HOST_PROVIDED_LIBS[@]}"; do
-        for f in "$1"/usr/lib/$pat; do
-            if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; echo "   removed ${f##*/}"; fi
-        done
-    done
+    local f left
+    while IFS= read -r -d '' f; do
+        rm -f -- "$f" && echo "   removed ${f#"$1"/}"
+    done < <(host_provided_files "$1")
+    left=$(host_provided_files "$1" | tr '\0' ' ')
+    if [ -n "$left" ]; then echo "error: host-provided libraries still bundled: $left" >&2; return 1; fi
 }
 
 # elf_needed FILE: the file's DT_NEEDED sonames, one per line.
@@ -170,16 +181,14 @@ prune_orphans() {
 # record_host_exports APPDIR OUT: "soname symbol" lines for every symbol the
 # bundled HOST_PROVIDED_LIBS copies define. Run before remove_host_provided.
 record_host_exports() {
-    local pat f so
+    local f so
     : > "$2" || return 1
-    for pat in "${HOST_PROVIDED_LIBS[@]}"; do
-        for f in "$1"/usr/lib/$pat; do
-            [ -f "$f" ] || continue
-            so=$(elf_soname "$f")
-            nm -D --defined-only "$f" | awk -v so="$so" 'NF >= 3 { s = $NF; sub(/@.*/, "", s); print so, s }' >> "$2" ||
-                { echo "error: cannot read the symbols of $f" >&2; return 1; }
-        done
-    done
+    while IFS= read -r -d '' f; do
+        [ -f "$f" ] || continue
+        so=$(elf_soname "$f")
+        nm -D --defined-only "$f" | awk -v so="$so" 'NF >= 3 { s = $NF; sub(/@.*/, "", s); print so, s }' >> "$2" ||
+            { echo "error: cannot read the symbols of $f" >&2; return 1; }
+    done < <(host_provided_files "$1")
     sort -u -o "$2" "$2"    # a soname symlink and its file would list everything twice
 }
 

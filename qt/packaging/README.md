@@ -65,8 +65,8 @@ from those host libraries against the oldest supported host's copies —
 `AppRun` is a small POSIX shell script. Before starting the app it checks,
 offline: the host glibc against the payload's real requirement (embedded at
 build time), and a loader dry-run (`ldd`) of the binary and — for a plain launch
-with no arguments, when the app will use xcb — the xcb platform plugin. Missing or too-old libraries produce a clear
-message with install commands (plus a desktop notification via `notify-send`,
+with no arguments, when xcb is the app's only platform — the xcb platform plugin.
+Missing or too-old libraries produce a clear message with install or update commands (plus a desktop notification via `notify-send`,
 when it is installed and there is no terminal) and exit 127. Anything it cannot determine (non-glibc host, no `ldd`)
 falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.
 

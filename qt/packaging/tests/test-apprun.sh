@@ -168,5 +168,31 @@ clean_ldd
 run FAKE_GLIBC=2.10 --
 [ $rc -eq 42 ] && ok "unsubstituted placeholder skips the version gate" || bad "placeholder" "rc=$rc err=$err"
 
+# 12. xcb is checked only when it is the SOLE platform: Qt falls back through a list.
+clean_ldd
+printf '\tlibxcb-cursor.so.0 => not found\n' > "$T/ldd-xcb"
+run QT_QPA_PLATFORM='xcb;offscreen' --
+[ $rc -eq 42 ] && ok "QT_QPA_PLATFORM=xcb;offscreen leaves the fallback to Qt" || bad "xcb list" "rc=$rc err=$err"
+run OBSBOT_QT_PLATFORM='xcb;offscreen' --
+[ $rc -eq 42 ] && ok "OBSBOT_QT_PLATFORM list also leaves the fallback to Qt" || bad "override list" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='xcb:dpi=96' --
+[ $rc -eq 127 ] && ok "xcb with options is still checked" || bad "xcb options" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='xcbfoo' --
+[ $rc -eq 42 ] && ok "a platform merely starting with 'xcb' is not xcb" || bad "xcbfoo" "rc=$rc err=$err"
+
+# 13. A too-old host library (not glibc) names the package to update.
+clean_ldd
+cat > "$T/ldd-bin" <<EOF
+$A/usr/bin/obsbot4linux: /lib/x86_64-linux-gnu/libpulse.so.0: version \`PULSE_1' not found (required by $A/usr/lib/libQt6Multimedia.so.6)
+$A/usr/bin/obsbot4linux: /lib/x86_64-linux-gnu/libstdc++.so.6: version \`GLIBCXX_3.4.33' not found (required by $A/usr/bin/obsbot4linux)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0)
+EOF
+run --
+if [ $rc -eq 127 ] && [[ $err == *"libpulse.so.0 lacks PULSE_1"* ]] && [[ $err == *"sudo apt install libpulse0"* ]] &&
+   [[ $err == *"libstdc++.so.6 lacks GLIBCXX_3.4.33"* ]] && [[ $err == *"sudo pacman -S gcc-libs"* ]] &&
+   [[ $err == *"Update it"* ]]; then
+    ok "too-old PulseAudio / libstdc++ name the package to update"
+else bad "too-old guidance" "rc=$rc err=$err"; fi
+
 echo "# $pass passed, $fail failed"
 [ $fail -eq 0 ]
