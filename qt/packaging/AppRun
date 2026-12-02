@@ -121,8 +121,9 @@ preflight() {
         fi ;;
     esac
 
-    # 2. Loader dry-run (ldd) over the binary, plus the xcb platform plugin when
-    #    the app will actually use it (Qt loads it at runtime, outside NEEDED).
+    # 2. Loader dry-run (ldd) over the binary, plus — for a plain launch that will
+    #    use xcb (see check_xcb below) — the xcb platform plugin, which Qt loads at
+    #    runtime, outside NEEDED.
     command -v ldd >/dev/null 2>&1 || return 0
     report=''
     summary=''

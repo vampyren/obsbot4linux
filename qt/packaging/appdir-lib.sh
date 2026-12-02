@@ -90,7 +90,7 @@ elf_needed() { readelf -dW "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*
 # Matching is by each file's real SONAME; every file (and symlink) carrying an
 # unkept SONAME is removed. Reports what it keeps.
 prune_orphans() {
-    local pat f soname changed=1 nl='
+    local pat f soname dep changed=1 nl='
 '
     local -A files=()     # soname -> newline-separated candidate paths
     local -A is_cand=()   # path -> 1

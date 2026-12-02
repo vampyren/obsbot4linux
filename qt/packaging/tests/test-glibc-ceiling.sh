@@ -108,6 +108,16 @@ stub_run GLIBC_ABI_DT_RELR 2.39
 stub_run GLIBC_ABI_DT_RELR 2.35
 [ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_ABI_DT_RELR (counts as GLIBC 2.36; ceiling is 2.35)"* ]] && ok "GLIBC_ABI_DT_RELR fails at 2.35" || bad "DT_RELR fails 2.35" "rc=$rc err=$err"
 
+# 7b. Same version from a symbolic and a numeric tag: the report names the numeric one.
+cat > "$T/stub/readelf2" <<'EOF2'
+#!/bin/sh
+printf "Version needs section '.gnu.version_r' contains 1 entry:\n  000000: Version: 1  File: libc.so.6  Cnt: 2\n  0x0010:   Name: GLIBC_ABI_DT_RELR  Flags: none  Version: 3\n  0x0020:   Name: GLIBC_2.36  Flags: none  Version: 2\n"
+EOF2
+chmod +x "$T/stub/readelf2"
+READELF="$T/stub/readelf2" run "$T/tagdir" 2.35
+[ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_2.36 (ceiling is 2.35)"* ]] &&
+    ok "equal versions: report names the numeric tag" || bad "numeric tag preferred" "rc=$rc err=$err"
+
 # 8. A numeric tag above the ceiling fails; versions compare numerically (2.43 > 2.4).
 stub_run GLIBC_2.43 2.39
 [ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_2.43 (ceiling is 2.39)"* ]] && ok "GLIBC_2.43 fails at 2.39" || bad "GLIBC_2.43 fails" "rc=$rc err=$err"

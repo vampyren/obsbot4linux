@@ -110,7 +110,11 @@ while IFS= read -r -d '' f; do
                 continue
             fi
         fi
-        if [ -z "${fmax[$fam]:-}" ] || version_gt "$ver" "${fmax[$fam]}"; then fmax[$fam]=$ver; ftag[$fam]=$tag; fi
+        if [ -z "${fmax[$fam]:-}" ] || version_gt "$ver" "${fmax[$fam]}"; then
+            fmax[$fam]=$ver; ftag[$fam]=$tag
+        elif [ "$ver" = "${fmax[$fam]}" ] && [ "$tag" = "${fam}_$ver" ]; then
+            ftag[$fam]=$tag    # same version: name the plain numeric tag
+        fi
     done <<< "$tags"
     for fam in "${!fmax[@]}"; do
         if version_gt "${fmax[$fam]}" "${CEIL[$fam]}"; then

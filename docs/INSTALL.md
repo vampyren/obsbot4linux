@@ -53,7 +53,8 @@ installed system-wide.
 
 If something it needs is missing or too old, it says so before starting, with
 the package to install; launched from a file manager, it also shows a desktop
-notification. To skip that check: `OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage`.
+notification. (The X11/xcb libraries are checked this way for a plain launch
+without arguments; with arguments, Qt reports a missing xcb library itself.) To skip that check: `OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage`.
 
 **FUSE note:** AppImages mount via FUSE2. If your distro only ships FUSE3 and you
 get a mount error, either install FUSE2 (`sudo pacman -S fuse2` on Arch) or run:
