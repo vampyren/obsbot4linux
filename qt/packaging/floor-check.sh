@@ -9,10 +9,11 @@
 # network, no root, no host libraries. The checks:
 #   1. The floor is what it claims: Ubuntu 24.04 with glibc GLIBC_VERSION.
 #   2. Ubuntu's own loader, with eager binding (every symbol resolved up front),
-#      loads the executable. Then each plugin is opened the way Qt opens it:
-#      in the started app (its libraries loaded and initialised), with
-#      dlopen(RTLD_NOW | RTLD_LOCAL), done by a small probe (floor/late-load.c,
-#      compiled here: needs a C compiler) in place of the app's main(). Any
+#      loads the executable. Then each plugin is opened in the started app
+#      (its libraries loaded and initialised) with dlopen(RTLD_NOW |
+#      RTLD_LOCAL): local like Qt, eager where Qt is usually lazy. A small
+#      probe (floor/late-load.c, compiled here: needs a C compiler) does this
+#      in place of the app's main(), one plugin per run. Any
 #      missing library, symbol or symbol version fails, naming the file. Every
 #      bundled library must be loaded this way; one that nothing loads is
 #      opened on its own and listed.
@@ -110,7 +111,7 @@ while IFS= read -r -d '' f; do
     rel=${f#"$APPDIR"/}; rel=${rel#/}
     r=$(floor_role "$rel")
     case $r in
-        unsafe)  echo "  $rel: path has whitespace, ':' or control characters — the loader cannot be given it; rename it" >&2; problems=1 ;;
+        unsafe)  echo "  $rel: path has whitespace, ':' or control characters — not used in Qt deployments, and the check does not handle such paths; rename it" >&2; problems=1 ;;
         unknown) echo "  $rel: ELF outside usr/bin, usr/lib, usr/plugins, usr/qml — no known loading context to check it in" >&2; problems=1 ;;
         *) role[$rel]=$r; [ "$r" = plugin ] && plugins+=("$rel") ;;
     esac
@@ -144,9 +145,12 @@ if ! parse_loader_trace "$WORK/o" "$WORK/e" "$st" "$WORK/p" 2> "$WORK/why"; then
 fi
 cover "$EXE_REL" "$WORK/p" || fail "the executable loads files from unexpected places (above)"
 
-# Each plugin the way Qt opens it: the app started (its libraries loaded,
-# bound eagerly and initialised), then dlopen(RTLD_NOW | RTLD_LOCAL) — done by
-# the late-load probe (floor/late-load.c) in place of the app's main().
+# Each plugin opened in the started app (its libraries loaded, bound eagerly
+# and their constructors run), with dlopen(RTLD_NOW | RTLD_LOCAL): local like
+# Qt, and stricter, as Qt binds lazily. Done by the late-load probe
+# (floor/late-load.c) in place of the app's main(), one plugin per run. The app
+# sees /sys read-only here too, as on a desktop (the OBSBOT SDK needs it).
+SANDBOX_EXTRA=(--ro-bind /sys /sys)
 "${CC:-cc}" -shared -fPIC -O2 -o "$WORK/out/floor-late-load.so" "$HERE/floor/late-load.c" 2> "$WORK/cc.log" ||
     { cat "$WORK/cc.log" >&2; die "cannot compile the late-load probe (needs a C compiler: \$CC or cc)"; }
 st=0
@@ -154,17 +158,32 @@ sandbox LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=1 LD_PRELOAD=/srv/floo
     /lib64/ld-linux-x86-64.so.2 /bin/true > "$WORK/o" 2> "$WORK/e" || st=$?
 parse_loader_trace "$WORK/o" "$WORK/e" "$st" "$WORK/p" 2> "$WORK/why" ||
     { cat "$WORK/why" >&2; die "the late-load probe, built here, does not load on Ubuntu $FLOOR_VERSION"; }
+# probe TARGET: start the app with the probe opening TARGET; result in $WORK/p.
+probe() {
+    local st=0
+    rm -f "$WORK/out/probe.out"
+    sandbox LD_PRELOAD=/srv/floor-late-load.so LD_BIND_NOW=1 FLOOR_PLUGIN="$1" FLOOR_OUT=/srv/probe.out HOME=/tmp -- \
+        "/mnt/$EXE_REL" > "$WORK/e" 2>&1 || st=$?
+    [ -f "$WORK/out/probe.out" ] || : > "$WORK/out/probe.out"
+    parse_late_load "$WORK/out/probe.out" "$st" "$WORK/p" 2> "$WORK/why"
+}
+# probe_failed NAME: report the last probe run's problems.
+probe_failed() {
+    echo "  $1:" >&2; cat "$WORK/why" >&2
+    [ -s "$WORK/e" ] && { echo "    the app's output:" >&2; tail -n 5 "$WORK/e" | sed 's/^/      /' >&2; }
+    return 0
+}
+# First, the app must start in the probe at all (opening libc, already loaded):
+# otherwise every plugin would fail with the same error.
+probe libc.so.6 || { probe_failed "$EXE_REL (started without a plugin)"; fail "the app does not start in the plugin probe on Ubuntu $FLOOR_VERSION (above); plugins not checked"; }
 # late NAME REL: open the bundled file REL in the started app; record what loaded.
 late() {
-    local st=0
-    sandbox LD_PRELOAD=/srv/floor-late-load.so LD_BIND_NOW=1 FLOOR_PLUGIN="/mnt/$2" HOME=/tmp -- \
-        "/mnt/$EXE_REL" > "$WORK/o" 2> "$WORK/e" || st=$?
-    if ! parse_late_load "$WORK/o" "$st" "$WORK/p" 2> "$WORK/why"; then
-        echo "  $1:" >&2; cat "$WORK/why" >&2
-        [ -s "$WORK/e" ] && { echo "    its error output:" >&2; tail -n 5 "$WORK/e" | sed 's/^/      /' >&2; }
-        return 1
-    fi
-    grep -qxF "/mnt/$2" "$WORK/p" || { echo "  $1: the probe did not report the file itself as loaded" >&2; return 1; }
+    local p found=0
+    probe "/mnt/$2" || { probe_failed "$1"; return 1; }
+    while IFS= read -r p; do                # matched by resolved path, like cover
+        [ "${p#/mnt/}" != "$p" ] && [ "$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null)" = "$APPDIR/$2" ] && found=1
+    done < "$WORK/p"
+    [ $found -eq 1 ] || { echo "  $1: the probe did not report the file itself as loaded" >&2; return 1; }
     cover "$1" "$WORK/p"
 }
 failed=0
@@ -235,17 +254,20 @@ echo $? > /srv/selftest.rc
 kill $XV 2>/dev/null; wait $XV 2>/dev/null
 exit 0
 EOF
-# The app also sees the kernel's device list (/sys, read-only), as on a real
-# desktop: the OBSBOT SDK crashes without it. /dev stays minimal, so no camera
-# is ever opened.
-SANDBOX_EXTRA=(--ro-bind /sys /sys)
+# The app also sees the kernel's device list (/sys, read-only, set above), as
+# on a real desktop: the OBSBOT SDK crashes without it. /dev stays minimal, so
+# no camera is ever opened.
 # A hard limit on the whole launch: nothing in it may stall a release build.
 TOTAL=$((LAUNCH_SECONDS + SELFTEST_SECONDS + 60)); st=0
 SANDBOX_LIMIT=$TOTAL
 sandbox -- sh -s "$LAUNCH_SECONDS" "$SELFTEST_SECONDS" < "$WORK/launch.sh" || st=$?
 case $st in
     0) ;;
-    124|137) fail "the launch test did not finish within ${TOTAL}s" ;;
+    124|137)
+        for f in app.log selftest.log xvfb.log; do
+            [ -s "$WORK/out/$f" ] && { echo "  $f:" >&2; tail -n 10 "$WORK/out/$f" | sed 's/^/    /' >&2; }
+        done
+        fail "the launch test did not finish within ${TOTAL}s" ;;
     *) die "the launch sandbox could not run (status $st)" ;;
 esac
 O="$WORK/out"

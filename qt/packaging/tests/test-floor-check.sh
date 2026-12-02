@@ -60,15 +60,15 @@ ${tab}/lib64/ld-linux-x86-64.so.2 (0x0000700000003000)
         parse_late_load "$T/o" "$2" "$T/p" 2> "$T/why"; rc=$?
         paths=$(cat "$T/p"); why=$(cat "$T/why")
     }
-    late $'LOADED /mnt/usr/bin/obsbot4linux\nLOADED /lib/x86_64-linux-gnu/libc.so.6\nOK\n' 0
-    [ $rc -eq 0 ] && [ "$paths" = $'/mnt/usr/bin/obsbot4linux\n/lib/x86_64-linux-gnu/libc.so.6' ] &&
+    late $'LOADED /srv/floor-late-load.so\nLOADED /mnt/usr/bin/../lib/libQt6Core.so.6\nLOADED /lib/x86_64-linux-gnu/libc.so.6\nLOADED /mnt/usr/plugins/x/libqx.so\nOK\n' 0
+    [ $rc -eq 0 ] && [ "$paths" = $'/srv/floor-late-load.so\n/mnt/usr/bin/../lib/libQt6Core.so.6\n/lib/x86_64-linux-gnu/libc.so.6\n/mnt/usr/plugins/x/libqx.so' ] &&
         ok "a probe run ending in OK passes and lists what loaded" || bad "probe ok" "rc=$rc paths=$paths why=$why"
     late $'FAIL /mnt/usr/plugins/x/libqx.so: undefined symbol: new_feature\n' 1
     [ $rc -ne 0 ] && [[ $why == *"undefined symbol: new_feature"* ]] && ok "a probe FAIL line fails with the loader's reason" || bad "probe fail" "rc=$rc why=$why"
-    late $'LOADED /mnt/usr/bin/obsbot4linux\n' 0
+    late $'LOADED /mnt/usr/plugins/x/libqx.so\n' 0
     [ $rc -ne 0 ] && [[ $why == *"did not finish"* ]] && ok "a probe run without OK fails" || bad "probe no OK" "rc=$rc why=$why"
-    late $'QML debugging is enabled\nLOADED /x\nOK\n' 0
-    [ $rc -ne 0 ] && [[ $why == *"unexpected output"* ]] && ok "unexpected probe output fails (the app's main() ran?)" || bad "probe stray line" "rc=$rc why=$why"
+    late $'garbage\nLOADED /x\nOK\n' 0
+    [ $rc -ne 0 ] && [[ $why == *"unexpected output"* ]] && ok "unexpected lines in the probe's result file fail" || bad "probe stray line" "rc=$rc why=$why"
     late $'LOADED /x\nOK\n' 124
     [ $rc -ne 0 ] && [[ $why == *"status 124"* ]] && ok "a probe run that timed out fails, even after OK" || bad "probe status" "rc=$rc why=$why"
     trace "${good}${tab}statically linked
@@ -233,6 +233,16 @@ cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqfeat.so" "$S/qfea
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqfeat.so:"* ]] && [[ $out == *"undefined symbol: new_feature"* ]] &&
     ok "a plugin is checked against the libraries the started app already has (two providers of one SONAME)" || bad "two providers" "rc=$rc $out"
+
+# A plugin the app already loads at startup (under another path, via RUNPATH):
+# dlopen returns that object; the check must still recognise the file.
+base_appdir startplug
+echo 'int qstart(void) { return 0; }' > "$S/qstart.c"
+cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqstart.so" -Wl,-soname,libqstart.so "$S/qstart.c"
+cc_ -o "$A/usr/bin/obsbot4linux" "$S/main.c" -Wl,--no-as-needed -Wl,-rpath,'$ORIGIN/../lib:$ORIGIN/../plugins/ok' "$A/usr/lib/libbase.so.1" "$A/usr/plugins/ok/libqstart.so"
+run --no-launch "$FLOOR" 2.39 "$A"
+[ $rc -eq 0 ] && [[ $out == *"all 2 plugins open in the started app"* ]] &&
+    ok "a plugin already loaded at startup (another path to the same file) is recognised" || bad "plugin loaded at startup" "rc=$rc $out"
 
 base_appdir stray
 cp "$L/libnotthere.so.7" "$A/usr/lib/libstray.so.7"

@@ -29,11 +29,12 @@ parse_loader_trace() {
     return $bad
 }
 
-# parse_late_load OUT STATUS PATHS: read one run of the late-load probe
-# (floor/late-load.c). Success means: exit 0, the last line "OK", and every
-# other line "LOADED /absolute/path". A "FAIL ..." line is the loader's own
-# reason. Writes the loaded paths to PATHS; prints problems on stderr. (Its
-# stderr is not judged: the app's libraries may log while they initialise.)
+# parse_late_load OUT STATUS PATHS: read the result file of one run of the
+# late-load probe (floor/late-load.c). Success means: exit 0, the last line
+# "OK", and every other line "LOADED /absolute/path". A "FAIL ..." line is the
+# loader's own reason. Writes the loaded paths to PATHS; prints problems on
+# stderr. (The app's own output is not judged: its libraries may log while
+# they initialise.)
 parse_late_load() {
     local line last='' bad=0
     : > "$3" || return 2

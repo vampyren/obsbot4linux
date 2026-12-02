@@ -79,14 +79,17 @@ file and fails if any step fails:
 1. The floor really is Ubuntu 24.04 with glibc 2.39.
 2. Ubuntu's own loader, with eager binding (every symbol resolved up front),
    loads the executable. Then each plugin (`usr/plugins`, `usr/qml`) is opened
-   the way Qt opens it: in the started app, its libraries already loaded and
-   initialised, with `dlopen(RTLD_NOW | RTLD_LOCAL)`. A small probe,
+   in the started app, its libraries already loaded and initialised, with
+   `dlopen(RTLD_NOW | RTLD_LOCAL)`: locally, like Qt, and with eager binding,
+   which is stricter than Qt's usual lazy binding. A small probe,
    [`floor/late-load.c`](floor/late-load.c), compiled at check time (so the
    check needs a C compiler), does this in place of the app's `main()`, one
    plugin per run. A missing library, symbol or symbol version fails, naming
    the file — whatever its cause: a newer GLib function, a newer PulseAudio
    symbol version, a prebuilt component built elsewhere, or a plugin built
-   against a different copy of a library the app already loaded. Every bundled
+   against a different copy of a library the app loads at startup. (Each plugin
+   is opened on its own: a clash between two plugins that bring different
+   copies of one library is not covered.) Every bundled
    library must be loaded by one of those runs; a library nothing loads (today
    5 left over from libraries the system provides) is opened on its own and
    listed. An ELF anywhere else, or a path with whitespace or `:`, fails.

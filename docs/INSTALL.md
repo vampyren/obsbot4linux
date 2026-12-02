@@ -80,8 +80,8 @@ To skip this check: OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage
 A too-old glibc gets the same heading with "This AppImage needs glibc 2.39 or
 newer" and advice to upgrade the distribution; a library that is present but
 too old is named with the version it lacks. Install commands are given for the
-libraries it knows (PulseAudio client, xcb-cursor, xkbcommon-x11, the C++
-runtime, OpenGL); for any other library it shows how to search for the package
+libraries it knows (GLib, PulseAudio client, xcb-cursor, xkbcommon-x11, the
+C++ runtime, OpenGL); for any other library it shows how to search for the package
 that provides it. Launched from a file manager, it also shows a desktop notification if
 `notify-send` (libnotify) is installed. It exits with status 127 either way.
 (This check covers the program itself and, for a plain launch without
