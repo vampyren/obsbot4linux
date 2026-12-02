@@ -12,7 +12,8 @@
  *
  * Its settings are read and removed from the environment in its constructor,
  * so processes started later do not inherit them; a process that inherited
- * them anyway and is not $FLOOR_EXE (a helper a library starts) runs normally.
+ * them anyway and is not $FLOOR_EXE (a helper a library starts) runs normally,
+ * as does any process when the settings are incomplete.
  * It needs nothing but libc and defines nothing else, so it changes no library
  * choice the app makes. */
 #define _GNU_SOURCE
@@ -59,19 +60,20 @@ typedef int (*start_fn)(void *, int, char **, void *, void *, void *, void *);
 
 int __libc_start_main(void *main_fn, int argc, char **argv, void *init, void *fini,
                       void *rtld_fini, void *stack_end) {
-    if (too_long) setup_error("a FLOOR_PLUGIN, FLOOR_OUT or FLOOR_EXE path is too long");
-    if (!have) setup_error("FLOOR_PLUGIN, FLOOR_OUT and FLOOR_EXE must all be set");
-    char self[4096];
+    /* First decide whether this process is the app; anything that is not
+     * provably the app (a helper, or settings incomplete) runs normally. In
+     * the app itself that means main() runs and no result is written: the
+     * check then fails ("did not finish"), never passes. */
+    char self[4096], want[4096];
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
-    if (n < 0) setup_error("cannot read /proc/self/exe");
-    self[n] = 0;
-    char want[4096];
-    if (!realpath(exe, want)) setup_error("FLOOR_EXE does not resolve");
-    if (strcmp(self, want) != 0) {          /* not the app: a helper; run it normally */
+    int is_app = !too_long && *exe && n > 0 && realpath(exe, want) &&
+                 (self[n] = 0, strcmp(self, want) == 0);
+    if (!is_app) {
         start_fn real = (start_fn)dlsym(RTLD_NEXT, "__libc_start_main");
         if (!real) setup_error("cannot find the real __libc_start_main");
         return real(main_fn, argc, argv, init, fini, rtld_fini, stack_end);
     }
+    if (!have) setup_error("FLOOR_PLUGIN, FLOOR_OUT and FLOOR_EXE must all be set");
     int fd = open(outp, O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd < 0) setup_error("cannot create the result file FLOOR_OUT (exists already, or not writable)");
     FILE *out = fdopen(fd, "w");

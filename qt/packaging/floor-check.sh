@@ -84,11 +84,13 @@ sandbox() {
     shift
     bwrap --unshare-all --die-with-parent --new-session --clearenv \
         --ro-bind "$FLOOR" / --dev /dev --proc /proc --tmpfs /tmp \
-        --ro-bind "$APPDIR" /mnt --bind "$WORK/out" /srv \
+        --ro-bind "$APPDIR" /mnt --bind "$WORK/out" /srv --chdir /srv/cwd \
         --setenv PATH /usr/sbin:/usr/bin:/sbin:/bin --setenv LANG C.UTF-8 \
         "${SANDBOX_EXTRA[@]}" timeout -k 10 "$SANDBOX_LIMIT" env "${envs[@]}" "$@"
 }
-mkdir -p "$WORK/out"
+# Every command starts in an empty directory: a library named by a relative
+# path then never resolves, whatever directory the check was started from.
+mkdir -p "$WORK/out/cwd"
 SANDBOX_EXTRA=()
 
 # --- 1. the floor is the oldest supported system ------------------------------
@@ -218,6 +220,7 @@ Xvfb :99 -screen 0 1600x1100x24 -nolisten tcp > /srv/xvfb.log 2>&1 &
 XV=$!
 # Ready when it answers, not when its socket appears (that comes first).
 i=0; while ! xwininfo -root > /dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+xwininfo -root > /dev/null 2>&1 || echo no > /srv/xvfb-not-ready
 QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
 # Running, not exited and not a zombie waiting to be reaped.
@@ -272,6 +275,11 @@ case $st in
     *) die "the launch sandbox could not run (status $st)" ;;
 esac
 O="$WORK/out"
+if [ -e "$O/xvfb-not-ready" ]; then
+    echo "  the virtual display (Xvfb) did not start within 10 s; its output:" >&2
+    tail -n 10 "$O/xvfb.log" 2>/dev/null | sed 's/^/    /' >&2
+    die "the launch test could not start its virtual display"
+fi
 if [ ! -s "$O/window" ]; then
     if [ -e "$O/exited" ]; then echo "  the app exited before showing its window; its output:" >&2
     else echo "  the main window did not appear within ${LAUNCH_SECONDS}s; the app's output:" >&2; fi

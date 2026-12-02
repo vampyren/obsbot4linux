@@ -69,6 +69,8 @@ ${tab}/lib64/ld-linux-x86-64.so.2 (0x0000700000003000)
     [ $rc -ne 0 ] && [[ $why == *"did not finish"* ]] && ok "a probe run without OK fails" || bad "probe no OK" "rc=$rc why=$why"
     late $'garbage\nLOADED /x\nOK\n' 0
     [ $rc -ne 0 ] && [[ $why == *"unexpected output"* ]] && ok "unexpected lines in the probe's result file fail" || bad "probe stray line" "rc=$rc why=$why"
+    late $'LOADED lib/x86_64-linux-gnu/libm.so.6\nOK\n' 0
+    [ $rc -ne 0 ] && [[ $why == *"relative path"* ]] && ok "a library loaded by a relative name fails" || bad "probe relative" "rc=$rc why=$why"
     late $'LOADED /x\nOK\n' 124
     [ $rc -ne 0 ] && [[ $why == *"status 124"* ]] && ok "a probe run that timed out fails, even after OK" || bad "probe status" "rc=$rc why=$why"
     trace "${good}${tab}statically linked
@@ -182,7 +184,8 @@ run --no-launch "$FLOOR" 2.39 "$T/AppDir.link"
 [ $rc -eq 0 ] && ok "an AppDir given through a symlink is checked" || bad "symlinked AppDir" "rc=$rc $out"
 
 base_appdir newglib
-cc_ -shared -fPIC -o "$A/usr/plugins/ok/libqnew.so" "$S/qnewglib.c" $GLIB_FLAGS
+cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqnew.so" "$S/qnewglib.c" $GLIB_FLAGS
+readelf -d "$A/usr/plugins/ok/libqnew.so" | grep -qF '[libgio-2.0.so.0]' || { echo "error: newer-GLib fixture does not need libgio-2.0.so.0"; exit 2; }
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqnew.so:"* ]] && [[ $out == *"undefined symbol: g_resources_has_children"* ]] &&
     ok "a plugin needing a newer GLib function fails, naming file and symbol" || bad "newer GLib symbol" "rc=$rc $out"
@@ -255,7 +258,7 @@ run --no-launch "$FLOOR" 2.39 "$A"
 # A startup library whose constructor starts a helper process: the helper must
 # run normally (not the probe), and the app's own result must stand.
 base_appdir helper
-printf '#include <stdlib.h>\n__attribute__((constructor)) static void helper(void) { if (system("/bin/true") != 0) abort(); }\nint base_fn(void) { return 0; }\n' > "$S/base-helper.c"
+printf '#include <stdlib.h>\n#include <sys/wait.h>\n__attribute__((constructor)) static void helper(void) { int s = system("exit 7"); if (!WIFEXITED(s) || WEXITSTATUS(s) != 7) abort(); }\nint base_fn(void) { return 0; }\n' > "$S/base-helper.c"
 cc_ -shared -fPIC -o "$A/usr/lib/libbase.so.1" -Wl,-soname,libbase.so.1 "$S/base-helper.c"
 run --no-launch "$FLOOR" 2.39 "$A"
 [ $rc -eq 0 ] && [[ $out == *"all 1 plugins open in the started app"* ]] &&
@@ -268,9 +271,9 @@ cc_ -shared -fPIC -O2 -o "$PR/late.so" "$(dirname -- "$CHECK")/floor/late-load.c
 # in_floor CMD...: run CMD in the floor with the probe's settings; sets rc, out.
 in_floor() {
     out=$(bwrap --unshare-all --die-with-parent --clearenv --ro-bind "$FLOOR" / --dev /dev --proc /proc \
-        --tmpfs /tmp --ro-bind "$A" /mnt --bind "$PR" /srv --setenv PATH /usr/bin:/bin \
-        --setenv LD_PRELOAD /srv/late.so --setenv FLOOR_PLUGIN /mnt/usr/plugins/ok/libqok.so \
-        --setenv FLOOR_OUT /srv/result --setenv FLOOR_EXE /mnt/usr/bin/obsbot4linux "$@" 2>&1); rc=$?
+        --tmpfs /tmp --ro-bind "$A" /mnt --bind "$PR" /srv --chdir /srv --setenv PATH /usr/bin:/bin \
+        timeout -k 5 60 env LD_PRELOAD=/srv/late.so FLOOR_PLUGIN=/mnt/usr/plugins/ok/libqok.so \
+        FLOOR_OUT=/srv/result FLOOR_EXE=/mnt/usr/bin/obsbot4linux "$@" 2>&1); rc=$?
 }
 rm -f "$PR/result"; in_floor /bin/echo helper-ran
 [ $rc -eq 0 ] && [ "$out" = helper-ran ] && [ ! -e "$PR/result" ] &&
@@ -288,10 +291,13 @@ echo 'double sqrt(double); double qrel(double x) { return sqrt(x); }' > "$S/qrel
 mkdir -p "$L/rel"
 cc_ -shared -fPIC -o "$L/rel/libm.so.6" -Wl,-soname,lib/x86_64-linux-gnu/libm.so.6 "$S/x.c"
 base_appdir relative
+# The app itself already loads libm, as Qt apps do: the relative name must
+# still fail, not resolve to the copy already loaded.
+cc_ -o "$A/usr/bin/obsbot4linux" "$S/main.c" -Wl,--no-as-needed -Wl,-rpath,'$ORIGIN/../lib' "$A/usr/lib/libbase.so.1" -lm
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" "$L/rel/libm.so.6"
 readelf -d "$A/usr/plugins/ok/libqrel.so" | grep -qF '[lib/x86_64-linux-gnu/libm.so.6]' || { echo "error: relative-path fixture has no relative NEEDED"; exit 2; }
 run --no-launch "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so:"* ]] && [[ $out == *"relative path"*"lib/x86_64-linux-gnu/libm.so.6"* ]] &&
+[ $rc -eq 1 ] && [[ $out == *"usr/plugins/ok/libqrel.so:"* ]] && [[ $out == *"lib/x86_64-linux-gnu/libm.so.6: cannot open shared object file"* ]] &&
     ok "a plugin needing a library by a relative path fails" || bad "relative path" "rc=$rc $out"
 base_appdir relctl
 cc_ -shared -fPIC -Wl,--no-as-needed -o "$A/usr/plugins/ok/libqrel.so" "$S/qrel.c" -lm
