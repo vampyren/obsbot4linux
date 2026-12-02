@@ -18,9 +18,9 @@ qt/packaging/build-appimage.sh
 Output: `dist/OBSBOT4Linux-x86_64.AppImage`. Then:
 
 ```sh
-chmod +x OBSBOT4Linux-x86_64.AppImage
-./OBSBOT4Linux-x86_64.AppImage            # runs on KDE and GNOME
-./OBSBOT4Linux-x86_64.AppImage --self-test
+chmod +x dist/OBSBOT4Linux-x86_64.AppImage
+dist/OBSBOT4Linux-x86_64.AppImage            # runs on KDE and GNOME
+dist/OBSBOT4Linux-x86_64.AppImage --self-test
 ```
 
 The script: builds Release → installs into an `AppDir` → bundles the SDK library
@@ -33,11 +33,13 @@ ceiling → installs `AppRun` → emits the AppImage. It downloads `linuxdeploy`
 `OBSBOT_SDK_ROOT=/path/to/libdev_v2.1.0_8`. Exactly one SDK library ships — the one
 the binary links — and the build fails otherwise.
 
-### glibc ceiling and host libraries (issue #15)
-Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script).
-`check-glibc-ceiling.sh` reads each file's version-needs table and the build
-**fails**, naming each file and the version it needs, if anything is newer
-(unknown `GLIBC_*` tags fail too). Libraries copied from a newer build machine are
+### Runtime ceilings and host libraries (issue #15)
+Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script) and
+on the C++ runtime of the same reference distro, Ubuntu 24.04 (`GLIBCXX 3.4.33`,
+`CXXABI 1.3.15`, `GCC 14.0.0` — `libstdc++`/`libgcc_s` come from the user's
+system too). `check-glibc-ceiling.sh` reads each file's version-needs table and
+the build **fails**, naming each file and the version it needs, if anything is
+newer (unknown tags in those families fail too). Libraries copied from a newer build machine are
 what trip it, so these come from the user's system instead, like the GPU stack:
 
 - **GLib** (`libglib`/`libgio`/`libgobject`/`libgmodule`/`libgthread`) — v0.3.1
@@ -46,7 +48,8 @@ what trip it, so these come from the user's system instead, like the GPU stack:
   Multimedia; its bundled codec chain (`libsndfile` → `libmp3lame`, …) drifted
   to glibc 2.43 after a host update.
 
-Libraries only those pulled in are dropped too, once nothing else bundled needs them.
+Libraries only those pulled in are dropped too, once nothing else bundled needs
+them. These steps live in `appdir-lib.sh` (lists and reasons at the top).
 
 ### Startup pre-check (`AppRun`)
 `AppRun` is a small POSIX shell script. Before starting the app it checks,
@@ -57,7 +60,8 @@ message with install commands (plus a desktop notification when there is no
 terminal) and exit 127. Anything it cannot determine (non-glibc host, no `ldd`)
 falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.
 
-Tests: `ctest` runs `tests/test-glibc-ceiling.sh` and `tests/test-apprun.sh`.
+Tests: `ctest` runs `tests/test-glibc-ceiling.sh`, `tests/test-apprun.sh` and
+`tests/test-appdir-lib.sh`.
 
 ### Requirements on the build machine
 - `cmake`, a C++ compiler, and **Qt 6 dev** (`qmake` on PATH).

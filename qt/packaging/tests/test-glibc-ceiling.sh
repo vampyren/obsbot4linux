@@ -116,7 +116,7 @@ stub_run GLIBC_2.4 2.39
 
 # 9. Fail-closed: GLIBC_PRIVATE and unknown non-numeric tags are failures.
 stub_run GLIBC_PRIVATE 2.39
-[ $rc -eq 1 ] && [[ $err == *"unrecognised glibc tag GLIBC_PRIVATE"* ]] && ok "GLIBC_PRIVATE fails closed" || bad "GLIBC_PRIVATE fails closed" "rc=$rc err=$err"
+[ $rc -eq 1 ] && [[ $err == *"unrecognised tag GLIBC_PRIVATE"* ]] && ok "GLIBC_PRIVATE fails closed" || bad "GLIBC_PRIVATE fails closed" "rc=$rc err=$err"
 stub_run GLIBC_ABI_SOMETHING_NEW 2.39
 [ $rc -eq 1 ] && [[ $err == *"GLIBC_ABI_SOMETHING_NEW"* ]] && ok "unknown tag fails closed" || bad "unknown tag fails closed" "rc=$rc err=$err"
 
@@ -124,6 +124,35 @@ stub_run GLIBC_ABI_SOMETHING_NEW 2.39
 #     (The stub's symbols section mentions GLIBC_9.99; it must be ignored.)
 stub_run GLIBC_2.30 2.39
 [ $rc -eq 0 ] && [ "$out" = 2.30 ] && ok "only the version-needs section counts" || bad "version-needs only" "rc=$rc out=$out err=$err"
+
+# 10b. C++ runtime ceilings (--ceiling FAMILY=VER), against the libstdc++ /
+#      libgcc_s the user's system provides. A family without a ceiling is ignored.
+stub_cxx() { STUB_TAG=$1 READELF="$T/stub/readelf" run "$T/tagdir" 2.39 --print-max "${@:2}"; }
+CXX=(--ceiling GLIBCXX=3.4.33 --ceiling CXXABI=1.3.15 --ceiling GCC=14.0.0)
+stub_cxx GLIBCXX_3.4.34 "${CXX[@]}"
+[ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBCXX_3.4.34 (ceiling is 3.4.33)"* ]] &&
+    ok "GLIBCXX above its ceiling fails naming file + version" || bad "GLIBCXX ceiling" "rc=$rc err=$err"
+stub_cxx GLIBCXX_3.4.33 "${CXX[@]}"
+[ $rc -eq 0 ] && [ "$out" = 2.2.5 ] && ok "GLIBCXX at ceiling passes; --print-max stays the GLIBC max" || bad "GLIBCXX at ceiling" "rc=$rc out=$out err=$err"
+stub_cxx CXXABI_1.3.16 "${CXX[@]}"
+[ $rc -eq 1 ] && [[ $err == *"requires CXXABI_1.3.16"* ]] && ok "CXXABI above its ceiling fails" || bad "CXXABI ceiling" "rc=$rc err=$err"
+stub_cxx GCC_15.0.0 "${CXX[@]}"
+[ $rc -eq 1 ] && [[ $err == *"requires GCC_15.0.0"* ]] && ok "GCC (libgcc_s) above its ceiling fails" || bad "GCC ceiling" "rc=$rc err=$err"
+stub_cxx CXXABI_TM_1 "${CXX[@]}"
+[ $rc -eq 1 ] && [[ $err == *"unrecognised tag CXXABI_TM_1"* ]] && ok "non-numeric C++ tag fails closed" || bad "CXXABI_TM_1 fails closed" "rc=$rc err=$err"
+stub_cxx GLIBCXX_3.4.99
+[ $rc -eq 0 ] && ok "family without a ceiling is not checked" || bad "unchecked family" "rc=$rc err=$err"
+stub_cxx GLIBCXX_3.4.30 --ceiling FOO=1.0
+[ $rc -eq 2 ] && ok "unknown --ceiling family is a usage error" || bad "unknown family" "rc=$rc"
+# Real libstdc++ requirement from a compiled C++ fixture (any GLIBCXX tag).
+if command -v c++ >/dev/null; then
+    mkdir -p "$T/cxx"
+    printf '#include <string>\nstd::string f(const char*s){return std::string(s)+"x";}\n' > "$T/cxx.cc"
+    c++ -shared -fPIC -o "$T/cxx/libcxx.so" "$T/cxx.cc"
+    run "$T/cxx" 2.39 --ceiling GLIBCXX=3.3
+    [ $rc -eq 1 ] && [[ $err == *"libcxx.so: requires GLIBCXX_3.4"* ]] &&
+        ok "real C++ fixture checked against GLIBCXX ceiling" || bad "real C++ fixture" "rc=$rc err=$err"
+fi
 
 # 11. A readelf failure on an ELF file is an error, not a silent pass.
 printf '#!/bin/sh\nexit 1\n' > "$T/stub/readelf"

@@ -138,6 +138,14 @@ run OBSBOT_QT_PLATFORM=wayland --
 [ $rc -eq 42 ] && ok "OBSBOT_QT_PLATFORM=wayland override skips the xcb check" || bad "override skips xcb" "rc=$rc err=$err"
 grep -q libqxcb "$T/ldd-calls" && bad "xcb plugin was inspected under an override" || ok "xcb plugin not inspected under an override"
 
+# 8b. Qt's -platform argument wins over the environment, both spellings.
+run -- -platform offscreen
+[ $rc -eq 42 ] && ok "-platform offscreen skips the xcb check" || bad "-platform offscreen" "rc=$rc err=$err"
+run -- -platform=offscreen
+[ $rc -eq 42 ] && ok "-platform=offscreen skips the xcb check" || bad "-platform=offscreen" "rc=$rc err=$err"
+run QT_QPA_PLATFORM=offscreen -- -platform xcb
+[ $rc -eq 127 ] && ok "-platform xcb still checks xcb (beats QT_QPA_PLATFORM)" || bad "-platform xcb" "rc=$rc"
+
 # 9. Undeterminable host (getconf fails: not glibc) falls through to a normal launch.
 printf '\tlibglib-2.0.so.0 => not found\n' > "$T/ldd-bin"
 run FAKE_GLIBC= --

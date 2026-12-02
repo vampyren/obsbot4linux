@@ -6,14 +6,15 @@
 #   * host glibc older than the AppImage's bundled payload needs;
 #   * a system library the AppImage relies on (GLib, the GL stack, xcb, ...) is
 #     missing, or too old for a versioned symbol (e.g. libstdc++).
-# It only explains failures the loader would hit anyway, so it never blocks a
-# launch that could have worked; anything it cannot determine (non-glibc host,
-# no ldd/getconf) falls through to a normal launch.
+# The library check only reports what the dynamic loader would reject anyway.
+# The glibc gate is the highest requirement of the bundled payload (at most the
+# supported minimum, 2.39, enforced at build time). Anything it cannot determine
+# (non-glibc host, no ldd/getconf) falls through to a normal launch.
 #
 # Bypass: OBSBOT4LINUX_SKIP_PREFLIGHT=1
 #
 # GLIBC_REQUIRED is filled in by build-appimage.sh with the highest glibc version
-# the bundled payload actually needs (checked there against the 2.39 ceiling).
+# any bundled file needs (checked there against the 2.39 ceiling).
 
 GLIBC_REQUIRED='@GLIBC_REQUIRED@'
 
@@ -136,13 +137,21 @@ preflight() {
 
 # Does this launch use the xcb platform plugin? Mirrors main.cpp: --self-test is
 # offscreen; inside the AppImage, unset or wayland* QT_QPA_PLATFORM becomes xcb,
-# and OBSBOT_QT_PLATFORM overrides everything.
+# and OBSBOT_QT_PLATFORM overrides that. Qt's own -platform argument beats both.
 check_xcb=1
+arg_plat=''
+prev=''
 for a in "$@"; do
-    case $a in --self-test|-h|--help) check_xcb=0 ;; esac
+    case $a in
+        --self-test|-h|--help) check_xcb=0 ;;
+        -platform=*|--platform=*) arg_plat=${a#*=} ;;
+    esac
+    case $prev in -platform|--platform) arg_plat=$a ;; esac
+    prev=$a
 done
 if [ "$check_xcb" = 1 ]; then
-    if [ -n "${OBSBOT_QT_PLATFORM:-}" ]; then plat=$OBSBOT_QT_PLATFORM
+    if [ -n "$arg_plat" ]; then plat=$arg_plat
+    elif [ -n "${OBSBOT_QT_PLATFORM:-}" ]; then plat=$OBSBOT_QT_PLATFORM
     else
         case ${QT_QPA_PLATFORM:-} in ''|*wayland*) plat=xcb ;; *) plat=$QT_QPA_PLATFORM ;; esac
     fi

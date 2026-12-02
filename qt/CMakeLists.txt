@@ -122,5 +122,8 @@ if(BUILD_TESTS)
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-glibc-ceiling.sh)
     add_test(NAME appimage_apprun_preflight
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-apprun.sh)
-    set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight PROPERTIES TIMEOUT 60)
+    add_test(NAME appimage_appdir_lib
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-appdir-lib.sh)
+    set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight appimage_appdir_lib
+                         PROPERTIES TIMEOUT 60)
 endif()

@@ -1,32 +1,49 @@
 #!/usr/bin/env bash
-# Fail if any ELF file under <dir> requires a newer glibc than <ceiling>.
+# Fail if any ELF file under <dir> requires a newer glibc than <ceiling> — and,
+# optionally, a newer C++ runtime (libstdc++ / libgcc_s) than given ceilings.
 #
 # Usage:
-#   check-glibc-ceiling.sh <dir> <ceiling> [--print-max]
+#   check-glibc-ceiling.sh <dir> <ceiling> [--print-max] [--ceiling FAMILY=VER]...
+#     FAMILY is GLIBCXX, CXXABI or GCC (libgcc_s), e.g. --ceiling GLIBCXX=3.4.33
 #
 # Reads each ELF file's "version needs" table (.gnu.version_r) — the exact list
-# the dynamic loader checks against the host's libc at startup — and takes the
-# highest GLIBC_x.y it names. Any file above <ceiling> fails the check, and the
-# report names every such file with the version it requires.
+# the dynamic loader checks against the host's libraries at startup — and takes
+# the highest version it names per family. Any file above a ceiling fails the
+# check, and the report names every such file with the version it requires.
+# Families without a ceiling are not checked.
 #
-# Fail-closed: a GLIBC_* tag that is not a plain version number and is not in the
-# small known table below (e.g. GLIBC_PRIVATE, or a tag newer than this script)
-# is a failure, not a skip — we cannot prove it is satisfied by <ceiling>.
+# Fail-closed: a tag in a checked family that is not a plain version number and
+# is not in the small known table below (e.g. GLIBC_PRIVATE, or a tag newer than
+# this script) is a failure, not a skip — we cannot prove the ceiling covers it.
 #
 # Output: a per-requirement summary on stderr. With --print-max, stdout gets only
-# the highest version required across all files (e.g. "2.39"), for embedding.
+# the highest GLIBC version required across all files (e.g. "2.39"), for embedding.
 # Exit: 0 = everything within the ceiling, 1 = over the ceiling / unknown tag,
 #       2 = usage or tooling error.
 set -euo pipefail
 
 READELF=${READELF:-readelf}   # overridable so tests can feed synthetic tables
 
-usage() { echo "usage: $0 <dir> <ceiling> [--print-max]" >&2; exit 2; }
+usage() { echo "usage: $0 <dir> <ceiling> [--print-max] [--ceiling FAMILY=VER]..." >&2; exit 2; }
 [ $# -ge 2 ] || usage
 DIR=$1
 CEILING=$2
+shift 2
 PRINT_MAX=0
-[ "${3:-}" = "--print-max" ] && PRINT_MAX=1
+declare -A CEIL=([GLIBC]=$CEILING)
+while [ $# -gt 0 ]; do
+    case $1 in
+        --print-max) PRINT_MAX=1 ;;
+        --ceiling)
+            [ $# -ge 2 ] || usage
+            fam=${2%%=*}; ver=${2#*=}
+            case $fam in GLIBCXX|CXXABI|GCC) ;; *) echo "error: unknown family '$fam'" >&2; exit 2 ;; esac
+            [[ $ver =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "error: bad ceiling '$2'" >&2; exit 2; }
+            CEIL[$fam]=$ver; shift ;;
+        *) usage ;;
+    esac
+    shift
+done
 [ -d "$DIR" ] || { echo "error: not a directory: $DIR" >&2; exit 2; }
 [[ $CEILING =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "error: bad ceiling '$CEILING'" >&2; exit 2; }
 command -v "$READELF" >/dev/null || { echo "error: $READELF not found (install binutils)" >&2; exit 2; }
@@ -44,19 +61,30 @@ version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | 
 
 is_elf() { [ "$(head -c 4 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; }
 
-# Print the GLIBC_* tags in the file's version-needs section, one per line.
+# Family of a version tag (longest prefix first: GLIBCXX_ before GLIBC_).
+tag_family() {
+    case $1 in
+        GLIBCXX_*) echo GLIBCXX ;; CXXABI_*) echo CXXABI ;;
+        GLIBC_*)   echo GLIBC ;;   GCC_*)    echo GCC ;;
+        *) return 1 ;;
+    esac
+}
+
+# Print the GLIBC/GLIBCXX/CXXABI/GCC tags in the version-needs section, one per line.
 glibc_tags() {
     local out
     out=$(LC_ALL=C "$READELF" -V -W -- "$1" 2>&1) || { echo "error: $READELF failed on $1" >&2; return 2; }
     printf '%s\n' "$out" | awk '
         /^Version needs section/      { inneed = 1; next }
         /^Version (definition|symbols) section/ { inneed = 0; next }
-        inneed && match($0, /Name: GLIBC_[^ ]+/) {
+        inneed && match($0, /Name: (GLIBC|GLIBCXX|CXXABI|GCC)_[^ ]+/) {
             print substr($0, RSTART + 6, RLENGTH - 6)
         }'
 }
 
-overall_max=""
+ceilings_desc() { local k o=''; for k in GLIBC GLIBCXX CXXABI GCC; do [ -n "${CEIL[$k]:-}" ] && o="$o${o:+, }$k ${CEIL[$k]}"; done; printf '%s' "$o"; }
+
+overall_max=""       # highest GLIBC requirement (for --print-max / the report)
 overall_file=""
 failures=()
 nfiles=0
@@ -66,38 +94,42 @@ while IFS= read -r -d '' f; do
     nfiles=$((nfiles + 1))
     rel=${f#"$DIR"/}
     tags=$(glibc_tags "$f") || exit 2
-    file_max=""
+    declare -A fmax=()
     while IFS= read -r tag; do
         [ -n "$tag" ] || continue
-        ver=${tag#GLIBC_}
+        fam=$(tag_family "$tag") || continue
+        [ -n "${CEIL[$fam]:-}" ] || continue          # family not checked
+        ver=${tag#"$fam"_}
         if ! [[ $ver =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
             if ! ver=$(known_tag_version "$tag"); then
-                failures+=("$rel: requires unrecognised glibc tag $tag (cannot prove it is satisfied by $CEILING)")
+                failures+=("$rel: requires unrecognised tag $tag (cannot prove the $fam ${CEIL[$fam]} ceiling covers it)")
                 continue
             fi
         fi
-        if [ -z "$file_max" ] || version_gt "$ver" "$file_max"; then file_max=$ver; fi
+        if [ -z "${fmax[$fam]:-}" ] || version_gt "$ver" "${fmax[$fam]}"; then fmax[$fam]=$ver; fi
     done <<< "$tags"
-    [ -n "$file_max" ] || continue
-    if version_gt "$file_max" "$CEILING"; then
-        failures+=("$rel: requires GLIBC_$file_max (ceiling is $CEILING)")
-    fi
-    if [ -z "$overall_max" ] || version_gt "$file_max" "$overall_max"; then
-        overall_max=$file_max
+    for fam in "${!fmax[@]}"; do
+        if version_gt "${fmax[$fam]}" "${CEIL[$fam]}"; then
+            failures+=("$rel: requires ${fam}_${fmax[$fam]} (ceiling is ${CEIL[$fam]})")
+        fi
+    done
+    if [ -n "${fmax[GLIBC]:-}" ] && { [ -z "$overall_max" ] || version_gt "${fmax[GLIBC]}" "$overall_max"; }; then
+        overall_max=${fmax[GLIBC]}
         overall_file=$rel
     fi
+    unset fmax
 done < <(find "$DIR" -type f -print0 | sort -z)
 
 if [ ${#failures[@]} -gt 0 ]; then
-    echo "glibc ceiling check FAILED (ceiling $CEILING) — these bundled files need a newer glibc:" >&2
+    echo "glibc ceiling check FAILED (ceilings: $(ceilings_desc)) — these bundled files need newer runtime libraries:" >&2
     printf '  %s\n' "${failures[@]}" >&2
     exit 1
 fi
 
 if [ -n "$overall_max" ]; then
-    echo "glibc ceiling check OK: $nfiles ELF files, highest requirement GLIBC_$overall_max ($overall_file), ceiling $CEILING" >&2
+    echo "glibc ceiling check OK: $nfiles ELF files, highest requirement GLIBC_$overall_max ($overall_file); ceilings: $(ceilings_desc)" >&2
 else
-    echo "glibc ceiling check OK: $nfiles ELF files, no versioned glibc requirement, ceiling $CEILING" >&2
+    echo "glibc ceiling check OK: $nfiles ELF files, no versioned glibc requirement; ceilings: $(ceilings_desc)" >&2
 fi
 [ $PRINT_MAX -eq 1 ] && echo "${overall_max:-0}"
 exit 0
