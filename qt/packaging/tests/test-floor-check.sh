@@ -82,9 +82,10 @@ ${tab}/lib64/ld-linux-x86-64.so.2 (0x0000700000003000)
 esac
 
 FLOOR=${OBSBOT_FLOOR_ROOT:-}
-if [ -z "$FLOOR" ] || [ ! -d "$FLOOR" ]; then
+if [ -z "$FLOOR" ]; then
     echo "SKIP: set OBSBOT_FLOOR_ROOT to an Ubuntu 24.04 floor (qt/packaging/floor/README.md)"; exit 77
 fi
+[ -d "$FLOOR" ] || { echo "error: OBSBOT_FLOOR_ROOT=$FLOOR is not a directory"; exit 2; }
 # A floor was given, so missing tools are a failure, not a skip.
 command -v bwrap >/dev/null || { echo "error: OBSBOT_FLOOR_ROOT is set but bwrap is not installed"; exit 2; }
 pkg-config --exists x11 gio-2.0 || { echo "error: OBSBOT_FLOOR_ROOT is set but the X11/GLib development files (pkg-config x11 gio-2.0) for the fixtures are missing"; exit 2; }
@@ -127,7 +128,7 @@ int needsctx(void);
 int ctx_sym(void) { return 1; }
 int qctx(void) { return needsctx(); }
 EOF
-GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0)
+GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0) || { echo "error: pkg-config cannot give the GLib (gio-2.0) build flags"; exit 2; }
 cc_() { "$CC" "$@" || { echo "cannot compile fixture: $*"; exit 2; }; }
 L="$T/link"; mkdir -p "$L"
 cc_ -shared -fPIC -o "$L/libpulse.so.0" -Wl,-soname,libpulse.so.0 -Wl,--version-script="$S/pulse.map" "$S/fakepulse.c"
@@ -237,6 +238,9 @@ cat > "$S/win.c" <<'EOF2'
 int base_fn(void);
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--self-test") == 0) return SELFTEST_RC;
+#ifdef NO_WINDOW
+    return 1;                                /* crashes before showing a window */
+#endif
     Display *d = XOpenDisplay(0);
     if (!d) return 2;
     Window w = XCreateSimpleWindow(d, DefaultRootWindow(d), 0, 0, 400, 300, 0, 0, 0);
@@ -244,7 +248,7 @@ int main(int argc, char **argv) {
     XMapWindow(d, w);
     XFlush(d);
 #ifdef MAP_DATA                              /* keep a bundled data file mapped, as Qt does with fonts */
-    int fd = open("/mnt/usr/share/fixture.dat", O_RDONLY);
+    int fd = open("/mnt/usr/share/fixture data.dat", O_RDONLY);
     if (fd < 0 || mmap(0, 4096, PROT_READ, MAP_PRIVATE, fd, 0) == MAP_FAILED) return 2;
 #endif
     sleep(LIFETIME);
@@ -266,10 +270,14 @@ win_appdir dies -DLIFETIME=2 -DSELFTEST_RC=3    # outlives a window poll, not th
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"was not running 4 seconds after its window appeared"* ]] &&
     ok "an app that dies soon after its window appears fails" || bad "launch then crash" "rc=$rc $out"
+win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
+SECONDS=0; FLOOR_LAUNCH_SECONDS=30 run "$FLOOR" 2.39 "$A"; took=$SECONDS
+[ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 20 ] &&
+    ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
 win_appdir data -DLIFETIME=60 -DSELFTEST_RC=3 -DMAP_DATA
-mkdir -p "$A/usr/share"; head -c 4096 /dev/zero > "$A/usr/share/fixture.dat"
+mkdir -p "$A/usr/share"; head -c 4096 /dev/zero > "$A/usr/share/fixture data.dat"
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
-[ $rc -eq 0 ] && ok "a bundled data file the app maps is not mistaken for unchecked code" || bad "mapped data file" "rc=$rc $out"
+[ $rc -eq 0 ] && ok "a bundled data file the app maps (name with a space) is not mistaken for unchecked code" || bad "mapped data file" "rc=$rc $out"
 win_appdir selftest -DLIFETIME=60 -DSELFTEST_RC=0
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"--self-test exited 0, expected 3"* ]] && ok "an unexpected --self-test result fails" || bad "self-test result" "rc=$rc $out"

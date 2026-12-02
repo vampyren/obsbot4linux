@@ -20,7 +20,9 @@
 #      fonts are not code and are skipped); Qt must report no bundled plugin it
 #      failed to load; and --self-test must end with "no camera" (exit 3), the
 #      only possible result in the sandbox.
-# Exit: 0 all passed, 1 a check failed, 2 usage or environment error.
+# Exit: 0 all passed, 1 a check failed, 2 usage or environment error. (An app
+# whose memory map cannot be read during the launch also exits 1: the check
+# cannot tell that from a crash, and either way it does not pass.)
 set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -176,12 +178,14 @@ while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ] && alive; do
     done
     [ -n "$win" ] || { sleep 0.5; i=$((i+1)); }
 done
+[ -n "$win" ] || alive || echo exited > /srv/exited
 if [ -n "$win" ]; then
     echo "$win" > /srv/window
     sleep 4                             # let QML finish loading
     # One passing outcome: running before and after its memory map was read.
     # Anything else (exited, zombie, unreadable map) leaves no maps file.
-    if alive && awk '{ print $6 }' /proc/$APP/maps > /srv/maps.all 2>/dev/null && alive; then
+    # The path is everything after the first five fields (it may contain spaces).
+    if alive && sed -E 's/^([^ ]+ +){5}//' /proc/$APP/maps > /srv/maps.all 2>/dev/null && alive; then
         grep '^/' /srv/maps.all | sort -u > /srv/maps
     fi
 fi
@@ -198,7 +202,8 @@ SANDBOX_EXTRA=(--ro-bind /sys /sys)
 sandbox -- sh -s "$LAUNCH_SECONDS" < "$WORK/launch.sh" || die "the launch sandbox could not run"
 O="$WORK/out"
 if [ ! -s "$O/window" ]; then
-    echo "  the main window did not appear within ${LAUNCH_SECONDS}s; the app's output:" >&2
+    if [ -e "$O/exited" ]; then echo "  the app exited before showing its window; its output:" >&2
+    else echo "  the main window did not appear within ${LAUNCH_SECONDS}s; the app's output:" >&2; fi
     tail -n 15 "$O/app.log" 2>/dev/null | sed 's/^/    /' >&2
     fail "the app did not open its window on Ubuntu $FLOOR_VERSION"
 fi
@@ -213,9 +218,10 @@ bad=0
 nloaded=0 nplug=0
 while IFS= read -r p; do
     case $p in /mnt/*) ;; *) continue ;; esac
-    rel=$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null) || continue
+    rel=$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null) || fail "the app mapped $p, which does not resolve inside the AppImage"
     # Data files Qt maps (fonts, translations) are not code: skipped, but only
     # once their first bytes were actually read and are not the ELF magic.
+    # (Step 2 already refused unreadable files; this guards a later change.)
     magic=$(od -An -tx1 -N4 -- "$rel" 2>/dev/null) || fail "the app mapped ${rel#"$APPDIR"/}, which the check cannot read"
     rel=${rel#"$APPDIR"/}
     [ "${magic//[[:space:]]/}" = 7f454c46 ] || continue
