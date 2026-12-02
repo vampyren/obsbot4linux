@@ -85,8 +85,9 @@ FLOOR=${OBSBOT_FLOOR_ROOT:-}
 if [ -z "$FLOOR" ] || [ ! -d "$FLOOR" ]; then
     echo "SKIP: set OBSBOT_FLOOR_ROOT to an Ubuntu 24.04 floor (qt/packaging/floor/README.md)"; exit 77
 fi
-command -v bwrap >/dev/null || { echo "SKIP: bwrap not installed"; exit 77; }
-pkg-config --exists x11 gio-2.0 || { echo "SKIP: X11 and GLib development files (pkg-config x11 gio-2.0) are needed for the fixtures"; exit 77; }
+# A floor was given, so missing tools are a failure, not a skip.
+command -v bwrap >/dev/null || { echo "error: OBSBOT_FLOOR_ROOT is set but bwrap is not installed"; exit 2; }
+pkg-config --exists x11 gio-2.0 || { echo "error: OBSBOT_FLOOR_ROOT is set but the X11/GLib development files (pkg-config x11 gio-2.0) for the fixtures are missing"; exit 2; }
 
 S="$T/src"; mkdir -p "$S"
 cat > "$S/main.c" <<'EOF'
@@ -126,7 +127,7 @@ int needsctx(void);
 int ctx_sym(void) { return 1; }
 int qctx(void) { return needsctx(); }
 EOF
-GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0) || { echo "cannot find GLib development files"; exit 2; }
+GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0)
 cc_() { "$CC" "$@" || { echo "cannot compile fixture: $*"; exit 2; }; }
 L="$T/link"; mkdir -p "$L"
 cc_ -shared -fPIC -o "$L/libpulse.so.0" -Wl,-soname,libpulse.so.0 -Wl,--version-script="$S/pulse.map" "$S/fakepulse.c"
@@ -263,7 +264,7 @@ FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
     ok "a window that stays open passes the launch step" || bad "launch ok" "rc=$rc $out"
 win_appdir dies -DLIFETIME=2 -DSELFTEST_RC=3    # outlives a window poll, not the 4 s wait
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
-[ $rc -eq 1 ] && [[ $out == *"exited within 4 seconds of showing its window"* ]] &&
+[ $rc -eq 1 ] && [[ $out == *"was not running 4 seconds after its window appeared"* ]] &&
     ok "an app that dies soon after its window appears fails" || bad "launch then crash" "rc=$rc $out"
 win_appdir data -DLIFETIME=60 -DSELFTEST_RC=3 -DMAP_DATA
 mkdir -p "$A/usr/share"; head -c 4096 /dev/zero > "$A/usr/share/fixture.dat"

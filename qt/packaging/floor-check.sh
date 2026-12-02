@@ -165,8 +165,10 @@ XV=$!
 i=0; while [ ! -e /tmp/.X11-unix/X99 ] && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
 QT_DEBUG_PLUGINS=1 /mnt/AppRun > /srv/app.log 2>&1 &
 APP=$!                                  # AppRun execs the app: same process
+# Running, not exited and not a zombie waiting to be reaped.
+alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]; }
 win=''; i=0
-while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ] && kill -0 $APP 2>/dev/null; do
+while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ] && alive; do
     for id in $(xwininfo -root -tree 2>/dev/null | awk '/"OBSBOT/ { print $1 }'); do
         info=$(xwininfo -id "$id" 2>/dev/null)
         w=$(printf '%s\n' "$info" | awk '/Width:/ { print $2 }')
@@ -177,12 +179,10 @@ done
 if [ -n "$win" ]; then
     echo "$win" > /srv/window
     sleep 4                             # let QML finish loading
-    # Still running (not a zombie), and its memory map read while it is.
-    alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]; }
-    if ! alive; then echo dead > /srv/died
-    elif ! awk '{ print $6 }' /proc/$APP/maps > /srv/maps.all; then echo unreadable > /srv/nomaps
-    elif ! alive; then echo dead > /srv/died
-    else grep '^/' /srv/maps.all | sort -u > /srv/maps
+    # One passing outcome: running before and after its memory map was read.
+    # Anything else (exited, zombie, unreadable map) leaves no maps file.
+    if alive && awk '{ print $6 }' /proc/$APP/maps > /srv/maps.all 2>/dev/null && alive; then
+        grep '^/' /srv/maps.all | sort -u > /srv/maps
     fi
 fi
 kill $APP 2>/dev/null; wait $APP 2>/dev/null
@@ -202,12 +202,11 @@ if [ ! -s "$O/window" ]; then
     tail -n 15 "$O/app.log" 2>/dev/null | sed 's/^/    /' >&2
     fail "the app did not open its window on Ubuntu $FLOOR_VERSION"
 fi
-if [ -e "$O/died" ]; then
-    echo "  the app exited within 4 seconds of showing its window; its output:" >&2
+if [ ! -e "$O/maps" ]; then
+    echo "  the app was not running 4 seconds after its window appeared (or its memory map could not be read); its output:" >&2
     tail -n 15 "$O/app.log" 2>/dev/null | sed 's/^/    /' >&2
     fail "the app did not keep running on Ubuntu $FLOOR_VERSION"
 fi
-[ ! -e "$O/nomaps" ] || die "cannot read the running app's memory map (/proc/PID/maps) inside the sandbox"
 grep -qx "/mnt/$EXE_REL" "$O/maps" 2>/dev/null ||
     fail "the running app's memory map does not show /mnt/$EXE_REL: cannot tell what it loaded"
 bad=0
@@ -215,9 +214,11 @@ nloaded=0 nplug=0
 while IFS= read -r p; do
     case $p in /mnt/*) ;; *) continue ;; esac
     rel=$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null) || continue
-    [ -r "$rel" ] || fail "the app mapped $rel, which the check cannot read"
-    [ -f "$rel" ] && ! is_elf "$rel" && continue   # data files Qt maps (fonts, translations): not loaded code
+    # Data files Qt maps (fonts, translations) are not code: skipped, but only
+    # once their first bytes were actually read and are not the ELF magic.
+    magic=$(od -An -tx1 -N4 -- "$rel" 2>/dev/null) || fail "the app mapped ${rel#"$APPDIR"/}, which the check cannot read"
     rel=${rel#"$APPDIR"/}
+    [ "${magic//[[:space:]]/}" = 7f454c46 ] || continue
     nloaded=$((nloaded + 1))
     [ "${role[$rel]:-}" = plugin ] && nplug=$((nplug + 1))
     if [ -z "${role[$rel]:-}" ]; then
