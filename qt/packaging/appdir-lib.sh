@@ -115,8 +115,8 @@ remove_host_provided() {
 elf_needed() { readelf -dW "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'; }
 
 # prune_orphans APPDIR: remove each ORPHAN_CANDIDATES library that nothing else
-# bundled reaches. Roots are every bundled ELF (any regular file under usr/ with
-# the ELF magic, wherever it lives) that is not a candidate; a
+# bundled reaches. Roots are every bundled ELF (any regular file in the AppDir
+# with the ELF magic, wherever it lives) that is not a candidate; a
 # candidate stays only if a root needs it, directly or through other kept
 # candidates (chains: libpulsecommon -> libsndfile -> libFLAC -> libogg ...).
 # Candidates that only need each other are unreachable, so they go too.
@@ -144,7 +144,7 @@ prune_orphans() {
         while IFS= read -r soname; do
             if [ -n "$soname" ] && [ -n "${files[$soname]:-}" ]; then keep[$soname]=1; fi
         done < <(elf_needed "$f")
-    done < <(find "$1/usr" -type f -print0)
+    done < <(find "$1" -type f -print0)
     while [ $changed -eq 1 ]; do          # close over what kept candidates need
         changed=0
         for soname in "${!keep[@]}"; do
@@ -214,8 +214,8 @@ check_host_symbols() {
     label=${label:-the reference}
     d=$(mktemp -d) || return 1
     : > "$d/undef"; : > "$d/needed"; : > "$d/needed-host"
-    if ! find "$1/usr" -type f -print0 > "$d/files"; then
-        echo "error: cannot list $1/usr" >&2; rm -rf -- "$d"; return 1
+    if ! find "$1" -type f -print0 > "$d/files"; then
+        echo "error: cannot list $1" >&2; rm -rf -- "$d"; return 1
     fi
     while IFS= read -r -d '' f; do
         is_elf "$f" || continue
@@ -228,7 +228,7 @@ check_host_symbols() {
         elf_needed "$f" | awk -v r="$rel" 'NF { print r, $1 }' >> "$d/needed"
     done < "$d/files"
     if [ $elves -eq 0 ]; then
-        echo "error: no ELF files under $1/usr — nothing to check" >&2; rm -rf -- "$d"; return 1
+        echo "error: no ELF files under $1 — nothing to check" >&2; rm -rf -- "$d"; return 1
     fi
     # Needed host-provided sonames: must be recorded and present in the floor.
     while read -r rel so; do

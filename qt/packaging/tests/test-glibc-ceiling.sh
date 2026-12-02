@@ -185,7 +185,13 @@ printf '#!/bin/sh\nexit 1\n' > "$T/stub/readelf"
 READELF="$T/stub/readelf" run "$T/tagdir" 2.39
 [ $rc -eq 2 ] && ok "readelf failure is an error (exit 2)" || bad "readelf failure is an error" "rc=$rc err=$err"
 
-# 12. Usage errors.
+# 11b. No version-needs section and readelf -d fails: error, not "no requirement".
+printf '#!/bin/sh\ncase "$1" in -V) echo "No version information found in this file."; exit 0 ;; *) exit 1 ;; esac\n' > "$T/stub/readelf-dfail"
+chmod +x "$T/stub/readelf-dfail"
+READELF="$T/stub/readelf-dfail" run "$T/tagdir" 2.39
+[ $rc -eq 2 ] && [[ $err == *"-d failed"* ]] && ok "readelf -d failure on the fallback path is an error" || bad "readelf -d failure" "rc=$rc err=$err"
+
+# 12. Stripped section headers.
 # A binary stripped of its section headers still makes the loader enforce its
 # version needs (DT_VERNEED via program headers); the checker must not read
 # that as "no requirement". Same bytes before and after stripping.
@@ -199,12 +205,17 @@ if strip --strip-section-headers "$T/nosh-after/prog" 2>/dev/null; then
     run "$T/nosh-after" 2.39
     [ $rc -eq 1 ] && [[ $err == *"prog: declares version requirements the checker cannot read"* ]] &&
         ok "the same binary without section headers fails closed, naming it" || bad "no-section-headers bypass" "rc=$rc err=$err"
-    "$CC" -nostdlib -shared -o "$T/nosh-unversioned/libplain.so" "$T/relr.c" 2>/dev/null &&
-        strip --strip-section-headers "$T/nosh-unversioned/libplain.so" 2>/dev/null
+    "$CC" -nostdlib -shared -fPIC -o "$T/nosh-unversioned/libplain.so" "$T/relr.c" || { echo "cannot compile fixtures"; exit 2; }
+    strip --strip-section-headers "$T/nosh-unversioned/libplain.so" || { echo "cannot strip fixture"; exit 2; }
+    if [ "$(readelf -h "$T/nosh-unversioned/libplain.so" | awk '/Number of section headers/ {print $NF}')" != 0 ]; then
+        bad "fixture still has section headers (test would prove nothing)"
+    fi
     run "$T/nosh-unversioned" 2.39
-    [ $rc -eq 0 ] && ok "a truly unversioned ELF without section headers still passes" || bad "unversioned no-sh" "rc=$rc err=$err"
+    [ $rc -eq 0 ] && [[ $err == *"OK: 1 ELF files"* ]] &&
+        ok "a truly unversioned ELF without section headers still passes" || bad "unversioned no-sh" "rc=$rc err=$err"
 else echo "skip - strip --strip-section-headers unsupported by this binutils"; fi
 
+# 13. Usage errors.
 run "$T/does-not-exist" 2.39; [ $rc -eq 2 ] && ok "missing dir is a usage error" || bad "missing dir" "rc=$rc"
 run "$T/low" two;             [ $rc -eq 2 ] && ok "bad ceiling is a usage error" || bad "bad ceiling" "rc=$rc"
 

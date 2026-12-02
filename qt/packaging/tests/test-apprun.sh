@@ -175,6 +175,8 @@ run QT_QPA_PLATFORM='xcb;offscreen' --
 [ $rc -eq 42 ] && ok "QT_QPA_PLATFORM=xcb;offscreen leaves the fallback to Qt" || bad "xcb list" "rc=$rc err=$err"
 run OBSBOT_QT_PLATFORM='xcb;offscreen' --
 [ $rc -eq 42 ] && ok "OBSBOT_QT_PLATFORM list also leaves the fallback to Qt" || bad "override list" "rc=$rc err=$err"
+run QT_QPA_PLATFORM='xcb:dpi=96;offscreen' --
+[ $rc -eq 42 ] && ok "a list starting with xcb:options also leaves the fallback to Qt" || bad "xcb:opts list" "rc=$rc err=$err"
 run QT_QPA_PLATFORM='xcb:dpi=96' --
 [ $rc -eq 127 ] && ok "xcb with options is still checked" || bad "xcb options" "rc=$rc err=$err"
 run QT_QPA_PLATFORM='xcbfoo' --
@@ -190,9 +192,19 @@ EOF
 run --
 if [ $rc -eq 127 ] && [[ $err == *"libpulse.so.0 lacks PULSE_1"* ]] && [[ $err == *"sudo apt install libpulse0"* ]] &&
    [[ $err == *"libstdc++.so.6 lacks GLIBCXX_3.4.33"* ]] && [[ $err == *"sudo pacman -S gcc-libs"* ]] &&
-   [[ $err == *"Update it"* ]]; then
+   [[ $err == *"Update the package that provides it"* ]]; then
     ok "too-old PulseAudio / libstdc++ name the package to update"
 else bad "too-old guidance" "rc=$rc err=$err"; fi
+
+# 14. Every glibc library gets the glibc advice (it cannot be updated alone).
+clean_ldd
+cat > "$T/ldd-bin" <<EOF
+$A/usr/bin/obsbot4linux: /lib/x86_64-linux-gnu/libresolv.so.2: version \`GLIBC_2.41' not found (required by $A/usr/bin/obsbot4linux)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0)
+EOF
+run --
+[ $rc -eq 127 ] && [[ $err == *"glibc is too old"* ]] && [[ $err != *"Update the package"* ]] &&
+    ok "libresolv's GLIBC tag gets the glibc advice" || bad "libresolv glibc advice" "rc=$rc err=$err"
 
 echo "# $pass passed, $fail failed"
 [ $fail -eq 0 ]

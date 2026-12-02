@@ -81,9 +81,11 @@ tag_family() {
 glibc_tags() {
     local out dyn
     out=$(LC_ALL=C "$READELF" -V -W -- "$1" 2>&1) || { echo "error: $READELF failed on $1" >&2; return 2; }
-    if ! printf '%s\n' "$out" | grep -q '^Version needs section'; then
-        dyn=$(LC_ALL=C "$READELF" -d -W -- "$1" 2>/dev/null) || true
-        if printf '%s\n' "$dyn" | grep -q '(VERNEED)'; then return 3; fi
+    # Here-strings, not pipes: grep -q exiting early must not SIGPIPE printf
+    # into a false "no section" under pipefail.
+    if ! grep -q '^Version needs section' <<< "$out"; then
+        dyn=$(LC_ALL=C "$READELF" -d -W -- "$1" 2>&1) || { echo "error: $READELF -d failed on $1" >&2; return 2; }
+        if grep -q '(VERNEED)' <<< "$dyn"; then return 3; fi
     fi
     printf '%s\n' "$out" | awk '
         /^Version needs section/      { inneed = 1; next }

@@ -169,6 +169,15 @@ prune_orphans "$A" >/dev/null
 [ -e "$L/libopus.so.0" ] && ok "a helper outside usr/bin with no .so name still keeps its libraries" ||
     bad "libexec helper root" "$(ls "$L")"
 
+# ...and anywhere in the AppDir, not only under usr/.
+fresh_appdir outside-usr
+mkdir -p "$A/lib"
+so "$A/usr/lib/libogg.so.0" libogg.so.0
+so "$A/lib/libvendor.so.1" libvendor.so.1 "$A/usr/lib/libogg.so.0"
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c"
+prune_orphans "$A" >/dev/null
+[ -e "$A/usr/lib/libogg.so.0" ] && ok "an ELF outside usr/ keeps what it needs" || bad "outside-usr root" "$(ls "$A/usr/lib")"
+
 # --- host-library symbols (GLib does not version its symbols) ---------------------
 # Fake build-host GLib exporting an old and a new function; bundled "Qt" calls both,
 # references a third weakly, and gets a fourth from a bundled library.
@@ -270,6 +279,11 @@ if out=$(check_host_symbols "$A" "$H/exports-pcn" "$H/ref-pcn" 2>&1); then bad "
 else [[ $out == *"needs host library libpulsecommon-17.0.so, which Test floor does not have"* ]] && [[ $out != *"check OK"* ]] &&
     ok "a DT_NEEDED soname must exist exactly on the floor (libpulsecommon 17.0 vs 16.1)" || bad "exact needed soname" "$out"; fi
 A="$T/AppDir.hostsym"
+# An ELF outside usr/ is checked too.
+mkdir -p "$A/lib"; cp "$A/usr/lib/libQt6Core.so.6" "$A/lib/libextra.so.1"
+if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-old" 2>&1); then bad "ELF outside usr/ must be checked" "$out"
+else [[ $out == *"lib/libextra.so.1: needs g_new"* ]] && ok "an ELF outside usr/ is checked too" || bad "outside-usr check" "$out"; fi
+rm -f "$A/lib/libextra.so.1"
 # Nothing to scan is an error, not "OK: 0 symbols".
 mkdir -p "$T/AppDir.noelf/usr/share"; echo text > "$T/AppDir.noelf/usr/share/x"
 if out=$(check_host_symbols "$T/AppDir.noelf" "$H/exports" "$H/ref-new" 2>&1); then bad "no ELF files must fail" "$out"
