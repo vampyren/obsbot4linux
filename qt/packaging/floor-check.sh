@@ -38,6 +38,7 @@ if [ $# -ne 3 ]; then
 fi
 FLOOR=$1 GLIBC_WANT=$2 TARGET=$3
 LAUNCH_SECONDS=${FLOOR_LAUNCH_SECONDS:-60}   # how long the window may take (tests shorten it)
+case $LAUNCH_SECONDS in ''|*[!0-9]*|0) echo "error: FLOOR_LAUNCH_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
 FLOOR_ID=ubuntu FLOOR_VERSION=24.04
 EXE_REL=usr/bin/obsbot4linux
 
@@ -171,7 +172,7 @@ APP=$!                                  # AppRun execs the app: same process
 alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]; }
 win=''; i=0; gone=0
 while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ]; do
-    alive || { gone=1; break; }         # why the wait ended is recorded here, once
+    alive || { gone=1; break; }
     for id in $(xwininfo -root -tree 2>/dev/null | awk '/"OBSBOT/ { print $1 }'); do
         info=$(xwininfo -id "$id" 2>/dev/null)
         w=$(printf '%s\n' "$info" | awk '/Width:/ { print $2 }')
@@ -179,6 +180,9 @@ while [ -z "$win" ] && [ $i -lt $((LIMIT * 2)) ]; do
     done
     [ -n "$win" ] || { sleep 0.5; i=$((i+1)); }
 done
+# No window: the app either exited (during the wait, or in its last half
+# second) or is still running without one.
+[ -n "$win" ] || [ $gone -eq 1 ] || alive || gone=1
 [ $gone -eq 0 ] || echo exited > /srv/exited
 if [ -n "$win" ]; then
     echo "$win" > /srv/window

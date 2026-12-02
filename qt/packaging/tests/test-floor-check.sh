@@ -278,9 +278,11 @@ FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"was not running 4 seconds after its window appeared"* ]] &&
     ok "an app that dies soon after its window appears fails" || bad "launch then crash" "rc=$rc $out"
 win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
-SECONDS=0; FLOOR_LAUNCH_SECONDS=120 run "$FLOOR" 2.39 "$A"; took=$SECONDS
-[ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 60 ] &&
+SECONDS=0; FLOOR_LAUNCH_SECONDS=60 run "$FLOOR" 2.39 "$A"; took=$SECONDS
+[ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 45 ] &&
     ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
+FLOOR_LAUNCH_SECONDS=2.5 run "$FLOOR" 2.39 "$A"
+[ $rc -eq 2 ] && [[ $out == *"whole number of seconds"* ]] && ok "a non-integer launch limit is refused up front" || bad "launch limit" "rc=$rc $out"
 win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"did not appear within 3s"* ]] && ok "an app that runs without a window times out as such" || bad "window timeout" "rc=$rc $out"

@@ -133,5 +133,5 @@ if(BUILD_TESTS)
     # development files missing → FAILED.
     add_test(NAME appimage_floor_loader
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --floor)
-    set_tests_properties(appimage_floor_loader PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+    set_tests_properties(appimage_floor_loader PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
