@@ -86,6 +86,7 @@ if [ -z "$FLOOR" ] || [ ! -d "$FLOOR" ]; then
     echo "SKIP: set OBSBOT_FLOOR_ROOT to an Ubuntu 24.04 floor (qt/packaging/floor/README.md)"; exit 77
 fi
 command -v bwrap >/dev/null || { echo "SKIP: bwrap not installed"; exit 77; }
+pkg-config --exists x11 gio-2.0 || { echo "SKIP: X11 and GLib development files (pkg-config x11 gio-2.0) are needed for the fixtures"; exit 77; }
 
 S="$T/src"; mkdir -p "$S"
 cat > "$S/main.c" <<'EOF'
@@ -249,7 +250,6 @@ int main(int argc, char **argv) {
     return base_fn();
 }
 EOF2
-pkg-config --exists x11 || { echo "cannot find X11 development files"; exit 2; }
 # win_appdir NAME CFLAGS...: the base AppDir, its executable replaced by the window app.
 win_appdir() {
     local name=$1; shift
@@ -261,7 +261,7 @@ win_appdir live -DLIFETIME=60 -DSELFTEST_RC=3
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 0 ] && [[ $out == *"launch OK: main window shown; the app mapped 2 bundled files (0 plugins)"* ]] &&
     ok "a window that stays open passes the launch step" || bad "launch ok" "rc=$rc $out"
-win_appdir dies -DLIFETIME=1 -DSELFTEST_RC=3
+win_appdir dies -DLIFETIME=2 -DSELFTEST_RC=3    # outlives a window poll, not the 4 s wait
 FLOOR_LAUNCH_SECONDS=15 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"exited within 4 seconds of showing its window"* ]] &&
     ok "an app that dies soon after its window appears fails" || bad "launch then crash" "rc=$rc $out"

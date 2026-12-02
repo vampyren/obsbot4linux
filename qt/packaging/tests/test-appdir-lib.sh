@@ -9,7 +9,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 LIB=${APPDIR_LIB:-"$HERE/../appdir-lib.sh"}
 CC=${CC:-cc}
 T=$(mktemp -d)
-trap 'rm -rf -- "$T"' EXIT
+trap 'chmod -R u+rwX -- "$T" 2>/dev/null; rm -rf -- "$T"' EXIT
 # shellcheck source=../appdir-lib.sh
 . "$LIB"
 
@@ -198,6 +198,8 @@ else [ -e "$A/usr/lib/libogg.so.0" ] && grep -q 'readelf cannot read' "$T/err" &
     ok "an unreadable root ELF stops pruning, nothing removed" || bad "unreadable root" "$(cat "$T/err"); $(ls "$A/usr/lib")"; fi
 
 # Unreadable files and failing searches stop the build instead of being skipped.
+# (Root reads mode-000 files, so these cases need an ordinary user.)
+if [ "$(id -u)" -eq 0 ]; then echo "skip - unreadable-file cases (running as root)"; else
 fresh_appdir unreadable
 so "$A/usr/lib/libogg.so.0" libogg.so.0; chmod 000 "$A/usr/lib/libogg.so.0"
 if elf_files "$A" "$T/list" 2>"$T/err"; then bad "unreadable file must fail elf_files"
@@ -207,6 +209,7 @@ mkdir -p "$A/usr/plugins/locked"; so "$A/usr/plugins/locked/libglib-2.0.so.0" li
 if remove_host_provided "$A" >/dev/null 2>"$T/err"; then bad "a failed search must fail remove_host_provided"
 else grep -q 'cannot search' "$T/err" && ok "a failed search for host libraries is an error, not 'none left'" || bad "search failure message" "$(cat "$T/err")"; fi
 chmod 755 "$A/usr/plugins/locked"
+fi
 
 # --- AppRun hook guard + install ---------------------------------------------------
 fresh_appdir hooks

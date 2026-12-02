@@ -14,10 +14,12 @@
 #      and its own dependencies). Any missing library, symbol or symbol version
 #      fails, naming the file. Every bundled library must be reached this way.
 #   3. Unless --no-launch: the real launcher (AppRun, with its pre-check) opens
-#      the main window on a virtual display (Xvfb); every bundled file the
-#      running app mapped must be one step 2 checked in that context; Qt must
-#      report no plugin it failed to load; and --self-test must end with
-#      "no camera" (exit 3), the only possible result in the sandbox.
+#      the main window on a virtual display (Xvfb), and the app is still running
+#      4 seconds later; its memory map must show the executable, and every
+#      bundled ELF it mapped must be one step 2 checked (data files such as
+#      fonts are not code and are skipped); Qt must report no bundled plugin it
+#      failed to load; and --self-test must end with "no camera" (exit 3), the
+#      only possible result in the sandbox.
 # Exit: 0 all passed, 1 a check failed, 2 usage or environment error.
 set -euo pipefail
 
@@ -175,11 +177,12 @@ done
 if [ -n "$win" ]; then
     echo "$win" > /srv/window
     sleep 4                             # let QML finish loading
-    # Still running, and its memory map read while it is.
-    if kill -0 $APP 2>/dev/null && awk '{ print $6 }' /proc/$APP/maps > /srv/maps.all && kill -0 $APP 2>/dev/null; then
-        grep '^/' /srv/maps.all | sort -u > /srv/maps
-    else
-        echo dead > /srv/died
+    # Still running (not a zombie), and its memory map read while it is.
+    alive() { s=$(sed 's/.*) //' /proc/$APP/stat 2>/dev/null | cut -d' ' -f1) && [ -n "$s" ] && [ "$s" != Z ] && [ "$s" != X ]; }
+    if ! alive; then echo dead > /srv/died
+    elif ! awk '{ print $6 }' /proc/$APP/maps > /srv/maps.all; then echo unreadable > /srv/nomaps
+    elif ! alive; then echo dead > /srv/died
+    else grep '^/' /srv/maps.all | sort -u > /srv/maps
     fi
 fi
 kill $APP 2>/dev/null; wait $APP 2>/dev/null
@@ -204,6 +207,7 @@ if [ -e "$O/died" ]; then
     tail -n 15 "$O/app.log" 2>/dev/null | sed 's/^/    /' >&2
     fail "the app did not keep running on Ubuntu $FLOOR_VERSION"
 fi
+[ ! -e "$O/nomaps" ] || die "cannot read the running app's memory map (/proc/PID/maps) inside the sandbox"
 grep -qx "/mnt/$EXE_REL" "$O/maps" 2>/dev/null ||
     fail "the running app's memory map does not show /mnt/$EXE_REL: cannot tell what it loaded"
 bad=0
@@ -211,6 +215,7 @@ nloaded=0 nplug=0
 while IFS= read -r p; do
     case $p in /mnt/*) ;; *) continue ;; esac
     rel=$(realpath -e -- "$APPDIR/${p#/mnt/}" 2>/dev/null) || continue
+    [ -r "$rel" ] || fail "the app mapped $rel, which the check cannot read"
     [ -f "$rel" ] && ! is_elf "$rel" && continue   # data files Qt maps (fonts, translations): not loaded code
     rel=${rel#"$APPDIR"/}
     nloaded=$((nloaded + 1))

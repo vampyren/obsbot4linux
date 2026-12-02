@@ -87,9 +87,10 @@ file and fails if any step fails:
    left over from libraries the system provides) is checked on its own and
    listed. An ELF anywhere else, or a path with whitespace or `:`, fails.
 3. The real `AppRun` (with its pre-check) opens the main window on a virtual
-   display; every bundled file the running app maps must be one step 2 checked,
-   Qt must report no bundled plugin it failed to load, and `--self-test` must end
-   with "no camera" (exit 3).
+   display and the app is still running 4 seconds later; its memory map must
+   show the executable, and every bundled ELF it maps must be one step 2 checked
+   (mapped data files such as fonts are skipped); Qt must report no bundled
+   plugin it failed to load; and `--self-test` must end with "no camera" (exit 3).
 
 On the v0.3.1 AppImage it fails at step 2 with exactly the #15 error
 (`GLIBC_2.43` needed by the bundled GLib). It takes about 20 seconds.
