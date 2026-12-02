@@ -131,8 +131,8 @@ done < "$LIST"
 # the build machine's path, and so is an absolute search path entry, with one
 # exception: the January SDK's libdev.so.1.0.3 carries exactly this one from
 # OBSBOT's build machine (the build pins OBSBOT's original file by checksum;
-# linuxdeploy then only strips it and turns its trailing empty entry into
-# $ORIGIN). Any other file or entry is refused. Adopting another SDK means
+# linuxdeploy then strips it and replaces the empty last entry of its RUNPATH
+# with $ORIGIN). Any other file or entry is refused. Adopting another SDK means
 # changing this line and the file name below, with APPROVED_SDK_* in
 # build-appimage.sh and SDK_RP and the file name in tests/test-floor-check.sh.
 SDK_BUILD_RUNPATH=/home/qy/workspace/obsbot_device_2026_1_19/obsbot_device/build/rundir/RelWithDebInfo/lib

@@ -14,7 +14,8 @@ set -uo pipefail
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # Absolute, symlinks resolved: the check finds floor-lib.sh and floor/ next to itself.
 CHECK=${FLOOR_CHECK:-"$HERE/../floor-check.sh"}
-[ -f "$CHECK" ] && CHECK=$(realpath -- "$CHECK") && [ -n "$CHECK" ] || { echo "error: cannot find the check (FLOOR_CHECK=${FLOOR_CHECK:-})"; exit 2; }
+[ -f "$CHECK" ] && [ -x "$CHECK" ] && CHECK=$(realpath -- "$CHECK") && [ -n "$CHECK" ] ||
+    { echo "error: cannot find an executable check (FLOOR_CHECK=${FLOOR_CHECK:-})" >&2; exit 2; }
 CC=${CC:-cc}
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
@@ -493,11 +494,16 @@ win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
 SECONDS=0; FLOOR_LAUNCH_SECONDS=60 run "$FLOOR" 2.39 "$A"; took=$SECONDS
 [ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 45 ] &&
     ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
+# The host's timeout is never used (only the floor's, inside the sandbox): a
+# recording stand-in first on the host PATH must not be called.
+HB="$T/hostbin"; mkdir -p "$HB"
+printf '#!/bin/sh\necho called >> %q\nexit 99\n' "$HB/called" > "$HB/timeout"; chmod 755 "$HB/timeout"
 for lim in 2.5 08 1000000 999999; do
     for var in FLOOR_LAUNCH_SECONDS FLOOR_SELFTEST_SECONDS; do
-        out=$(timeout -k 5 300 env "$var=$lim" "$CHECK" --no-launch "$FLOOR" 2.39 "$A" 2>&1); rc=$?
+        # --no-launch: no limit is waited on, so the run stays short.
+        out=$(PATH="$HB:$PATH" env "$var=$lim" "$CHECK" --no-launch "$FLOOR" 2.39 "$A" 2>&1); rc=$?
         if [ "$lim" = 999999 ]; then
-            [ $rc -ne 2 ] && [[ $out != *"whole number of seconds"* ]] &&
+            [ $rc -eq 0 ] && [[ $out == *">> floor check OK (launch test skipped"* ]] &&
                 ok "$var='$lim' (the largest) is accepted" || bad "limit $var=$lim" "rc=$rc $out"
         else
             [ $rc -eq 2 ] && [[ $out == *"$var must be a whole number of seconds"* ]] &&
@@ -505,6 +511,7 @@ for lim in 2.5 08 1000000 999999; do
         fi
     done
 done
+[ ! -e "$HB/called" ] && ok "the host's timeout is not used" || bad "host timeout used"
 win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"
 [ $rc -eq 1 ] && [[ $out == *"did not appear within 3s"* ]] && ok "an app that runs without a window times out as such" || bad "window timeout" "rc=$rc $out"
