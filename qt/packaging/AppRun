@@ -138,25 +138,22 @@ preflight() {
 # Does this launch use the xcb platform plugin? Mirrors main.cpp: --self-test is
 # offscreen; inside the AppImage, unset or wayland* QT_QPA_PLATFORM becomes xcb,
 # and OBSBOT_QT_PLATFORM overrides that. Qt's own -platform argument beats both.
-check_xcb=1
+# (Qt accepts only "-platform NAME" / "--platform NAME", not "=NAME".)
+no_gui=0
 arg_plat=''
 prev=''
 for a in "$@"; do
-    case $a in
-        --self-test|-h|--help) check_xcb=0 ;;
-        -platform=*|--platform=*) arg_plat=${a#*=} ;;
-    esac
+    case $a in --self-test|-h|--help) no_gui=1 ;; esac
     case $prev in -platform|--platform) arg_plat=$a ;; esac
     prev=$a
 done
-if [ "$check_xcb" = 1 ]; then
-    if [ -n "$arg_plat" ]; then plat=$arg_plat
-    elif [ -n "${OBSBOT_QT_PLATFORM:-}" ]; then plat=$OBSBOT_QT_PLATFORM
-    else
-        case ${QT_QPA_PLATFORM:-} in ''|*wayland*) plat=xcb ;; *) plat=$QT_QPA_PLATFORM ;; esac
-    fi
-    case $plat in xcb*) ;; *) check_xcb=0 ;; esac
+if [ -n "$arg_plat" ]; then plat=$arg_plat
+elif [ "$no_gui" = 1 ]; then plat=offscreen
+elif [ -n "${OBSBOT_QT_PLATFORM:-}" ]; then plat=$OBSBOT_QT_PLATFORM
+else
+    case ${QT_QPA_PLATFORM:-} in ''|*wayland*) plat=xcb ;; *) plat=$QT_QPA_PLATFORM ;; esac
 fi
+case $plat in xcb*) check_xcb=1 ;; *) check_xcb=0 ;; esac
 
 [ "${OBSBOT4LINUX_SKIP_PREFLIGHT:-0}" = 1 ] || preflight
 

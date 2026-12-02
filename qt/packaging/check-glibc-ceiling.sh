@@ -48,10 +48,14 @@ done
 [[ $CEILING =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "error: bad ceiling '$CEILING'" >&2; exit 2; }
 command -v "$READELF" >/dev/null || { echo "error: $READELF not found (install binutils)" >&2; exit 2; }
 
-# Non-numeric GLIBC_* tags whose minimum glibc release is known.
+# Non-numeric tags with a known equivalent. Anything else non-numeric fails.
 known_tag_version() {
     case $1 in
         GLIBC_ABI_DT_RELR) echo 2.36 ;;   # DT_RELR packed relocations, glibc 2.36+
+        # Defined by x86_64 libstdc++ for many releases, including the reference
+        # runtime (verified in Ubuntu 24.04's libstdc++.so.6.0.33): count them
+        # as the CXXABI baseline, which every ceiling covers.
+        CXXABI_TM_1|CXXABI_FLOAT128) echo 1.3 ;;
         *) return 1 ;;
     esac
 }

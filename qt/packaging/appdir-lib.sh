@@ -50,8 +50,12 @@ bundle_sdk() {
         echo "error: the binary links $soname, which is not in $2" >&2
         return 1
     fi
-    mkdir -p "$1/usr/lib"
-    cp -L "$2/$soname" "$1/usr/lib/$soname"
+    # Explicit checks: callers run this inside $(...), where `set -e` does not apply.
+    if ! mkdir -p "$1/usr/lib" || ! cp -L "$2/$soname" "$1/usr/lib/$soname" ||
+       ! cmp -s "$2/$soname" "$1/usr/lib/$soname"; then
+        echo "error: could not copy $soname into $1/usr/lib" >&2
+        return 1
+    fi
     printf '%s\n' "$soname"
 }
 
@@ -75,35 +79,49 @@ remove_host_provided() {
     done
 }
 
-# needed_sonames APPDIR: every DT_NEEDED soname of every bundled ELF, one per line.
-needed_sonames() {
-    local deps   # captured first: `grep -q` in a pipe would trip pipefail via SIGPIPE
-    deps=$(find "$1/usr" -type f \( -name '*.so*' -o -path "$1/usr/bin/*" \) -print0 |
-           xargs -0 -r readelf -dW 2>/dev/null || true)
-    printf '%s\n' "$deps" | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u
-}
+# elf_needed FILE: the file's DT_NEEDED sonames, one per line.
+elf_needed() { readelf -dW "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'; }
 
-# prune_orphans APPDIR: remove ORPHAN_CANDIDATES that no bundled ELF needs,
-# repeating until nothing changes (chains: libpulsecommon -> libsndfile ->
-# libFLAC -> libogg ...). Reports what it keeps.
+# prune_orphans APPDIR: remove each ORPHAN_CANDIDATES library that nothing else
+# bundled reaches. Roots are every bundled ELF that is not a candidate; a
+# candidate stays only if a root needs it, directly or through other kept
+# candidates (chains: libpulsecommon -> libsndfile -> libFLAC -> libogg ...).
+# Candidates that only need each other are not reachable, so they go too.
+# Matching is by each file's real SONAME. Reports what it keeps.
 prune_orphans() {
-    local changed=1 pat f needed
-    while [ $changed -eq 1 ]; do
-        changed=0
-        needed=$(needed_sonames "$1")
-        for pat in "${ORPHAN_CANDIDATES[@]}"; do
-            for f in "$1"/usr/lib/$pat; do
-                [ -f "$f" ] || continue
-                if ! grep -Fxq -- "$(elf_soname "$f")" <<< "$needed"; then
-                    rm -f "$f"; echo "   removed orphan ${f##*/}"; changed=1
-                fi
-            done
-        done
-    done
+    local pat f soname changed=1
+    local -A cand=()    # soname -> file, for candidates present
     for pat in "${ORPHAN_CANDIDATES[@]}"; do
         for f in "$1"/usr/lib/$pat; do
-            if [ -f "$f" ]; then echo "   keeping ${f##*/} (still needed by another bundled library)"; fi
+            if [ -f "$f" ]; then cand[$(elf_soname "$f")]=$f; fi
         done
+    done
+    [ ${#cand[@]} -gt 0 ] || return 0
+    local -A keep=()
+    local -A is_cand=()
+    for soname in "${!cand[@]}"; do is_cand[${cand[$soname]}]=1; done
+    while IFS= read -r -d '' f; do
+        [ -n "${is_cand[$f]:-}" ] && continue
+        while IFS= read -r soname; do
+            if [ -n "$soname" ] && [ -n "${cand[$soname]:-}" ]; then keep[$soname]=1; fi
+        done < <(elf_needed "$f")
+    done < <(find "$1/usr" -type f \( -name '*.so*' -o -path "$1/usr/bin/*" \) -print0)
+    while [ $changed -eq 1 ]; do          # close over candidates that kept ones need
+        changed=0
+        for f in "${!keep[@]}"; do
+            while IFS= read -r soname; do
+                if [ -n "$soname" ] && [ -n "${cand[$soname]:-}" ] && [ -z "${keep[$soname]:-}" ]; then
+                    keep[$soname]=1; changed=1
+                fi
+            done < <(elf_needed "${cand[$f]}")
+        done
+    done
+    for soname in $(printf '%s\n' "${!cand[@]}" | sort); do
+        if [ -n "${keep[$soname]:-}" ]; then
+            echo "   keeping ${cand[$soname]##*/} (needed by a bundled library)"
+        else
+            rm -f "${cand[$soname]}"; echo "   removed orphan ${cand[$soname]##*/}"
+        fi
     done
 }
 

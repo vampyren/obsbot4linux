@@ -141,8 +141,10 @@ grep -q libqxcb "$T/ldd-calls" && bad "xcb plugin was inspected under an overrid
 # 8b. Qt's -platform argument wins over the environment, both spellings.
 run -- -platform offscreen
 [ $rc -eq 42 ] && ok "-platform offscreen skips the xcb check" || bad "-platform offscreen" "rc=$rc err=$err"
-run -- -platform=offscreen
-[ $rc -eq 42 ] && ok "-platform=offscreen skips the xcb check" || bad "-platform=offscreen" "rc=$rc err=$err"
+run -- -platform=offscreen          # not a Qt spelling: Qt ignores it and uses xcb
+[ $rc -eq 127 ] && ok "-platform=offscreen (ignored by Qt) still checks xcb" || bad "-platform=offscreen" "rc=$rc err=$err"
+run -- --self-test -platform xcb    # -platform beats --self-test's offscreen
+[ $rc -eq 127 ] && ok "--self-test -platform xcb still checks xcb" || bad "--self-test -platform xcb" "rc=$rc"
 run QT_QPA_PLATFORM=offscreen -- -platform xcb
 [ $rc -eq 127 ] && ok "-platform xcb still checks xcb (beats QT_QPA_PLATFORM)" || bad "-platform xcb" "rc=$rc"
 

@@ -139,16 +139,22 @@ stub_cxx CXXABI_1.3.16 "${CXX[@]}"
 stub_cxx GCC_15.0.0 "${CXX[@]}"
 [ $rc -eq 1 ] && [[ $err == *"requires GCC_15.0.0"* ]] && ok "GCC (libgcc_s) above its ceiling fails" || bad "GCC ceiling" "rc=$rc err=$err"
 stub_cxx CXXABI_TM_1 "${CXX[@]}"
-[ $rc -eq 1 ] && [[ $err == *"unrecognised tag CXXABI_TM_1"* ]] && ok "non-numeric C++ tag fails closed" || bad "CXXABI_TM_1 fails closed" "rc=$rc err=$err"
+[ $rc -eq 0 ] && ok "CXXABI_TM_1 (on every x86_64 libstdc++) passes" || bad "CXXABI_TM_1 passes" "rc=$rc err=$err"
+stub_cxx CXXABI_FLOAT128 "${CXX[@]}"
+[ $rc -eq 0 ] && ok "CXXABI_FLOAT128 passes" || bad "CXXABI_FLOAT128 passes" "rc=$rc err=$err"
+stub_cxx CXXABI_SOMETHING_NEW "${CXX[@]}"
+[ $rc -eq 1 ] && [[ $err == *"unrecognised tag CXXABI_SOMETHING_NEW"* ]] && ok "unknown non-numeric C++ tag fails closed" || bad "unknown C++ tag fails closed" "rc=$rc err=$err"
 stub_cxx GLIBCXX_3.4.99
 [ $rc -eq 0 ] && ok "family without a ceiling is not checked" || bad "unchecked family" "rc=$rc err=$err"
 stub_cxx GLIBCXX_3.4.30 --ceiling FOO=1.0
 [ $rc -eq 2 ] && ok "unknown --ceiling family is a usage error" || bad "unknown family" "rc=$rc"
 # Real libstdc++ requirement from a compiled C++ fixture (any GLIBCXX tag).
-if command -v c++ >/dev/null; then
-    mkdir -p "$T/cxx"
-    printf '#include <string>\nstd::string f(const char*s){return std::string(s)+"x";}\n' > "$T/cxx.cc"
-    c++ -shared -fPIC -o "$T/cxx/libcxx.so" "$T/cxx.cc"
+mkdir -p "$T/cxx"
+printf '#include <string>\nstd::string f(const char*s){return std::string(s)+"x";}\n' > "$T/cxx.cc"
+if ! { command -v c++ >/dev/null && c++ -shared -fPIC -o "$T/cxx/libcxx.so" "$T/cxx.cc" 2>/dev/null &&
+       readelf -VW "$T/cxx/libcxx.so" | grep -q 'Name: GLIBCXX_'; }; then
+    echo "skip - real C++ fixture (no GCC libstdc++ toolchain); covered by stub cases"
+else
     run "$T/cxx" 2.39 --ceiling GLIBCXX=3.3
     [ $rc -eq 1 ] && [[ $err == *"libcxx.so: requires GLIBCXX_3.4"* ]] &&
         ok "real C++ fixture checked against GLIBCXX ceiling" || bad "real C++ fixture" "rc=$rc err=$err"

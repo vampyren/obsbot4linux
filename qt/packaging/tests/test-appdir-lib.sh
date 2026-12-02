@@ -88,6 +88,38 @@ if [ -e "$L/libogg.so.0" ] && [ -e "$L/libopus.so.0.9.1" ] && [[ $out == *"keepi
 else bad "still-needed kept" "left: $left out: $out"; fi
 [ -e "$L/libQt6Multimedia.so.6" ] && ok "non-candidate libraries untouched" || bad "non-candidate untouched"
 
+# Candidates that only need each other (a cycle) are unreachable: removed.
+# A chain hanging off a kept library is kept whole (libkeep2 -> vorbisenc -> vorbis).
+fresh_appdir cycle
+L="$A/usr/lib"
+so "$L/libmp3lame.so.0" libmp3lame.so.0
+so "$L/libmpg123.so.0" libmpg123.so.0 "$L/libmp3lame.so.0"
+so "$L/libmp3lame.so.0" libmp3lame.so.0 "$L/libmpg123.so.0"     # now a true cycle
+so "$L/libvorbis.so.0" libvorbis.so.0
+so "$L/libvorbisenc.so.2" libvorbisenc.so.2 "$L/libvorbis.so.0"
+so "$A/usr/plugins/x/libkeep2.so" libkeep2.so "$L/libvorbisenc.so.2"
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c"
+readelf -dW "$L/libmp3lame.so.0" | grep -q 'libmpg123.so.0' || echo "warning: cycle fixture not cyclic"
+out=$(prune_orphans "$A")
+[ ! -e "$L/libmp3lame.so.0" ] && [ ! -e "$L/libmpg123.so.0" ] &&
+    ok "candidates that only need each other are removed" || bad "cycle removed" "$out; $(ls "$L")"
+[ -e "$L/libvorbisenc.so.2" ] && [ -e "$L/libvorbis.so.0" ] &&
+    ok "chain reached through a kept candidate is kept whole" || bad "chain kept" "$out; $(ls "$L")"
+
+# A failed SDK copy stops bundle_sdk (it runs inside $(...), where set -e does not).
+fresh_appdir copyfail
+mkdir -p "$T/sdk-locked"; so "$T/sdk-locked/libdev.so.1.0.3" libdev.so.1.0.3
+"$CC" -Wl,--no-as-needed -o "$A/usr/bin/obsbot4linux" "$T/main.c" "$T/sdk-locked/libdev.so.1.0.3"
+chmod 000 "$T/sdk-locked/libdev.so.1.0.3"
+if [ "$(id -u)" -eq 0 ]; then
+    echo "skip - unreadable-SDK case (running as root)"
+else
+    s=$(bundle_sdk "$A" "$T/sdk-locked" 2>"$T/err"); rc=$?
+    [ $rc -ne 0 ] && [ -z "$s" ] && grep -q 'could not copy libdev.so.1.0.3' "$T/err" &&
+        ok "an SDK copy failure fails bundle_sdk" || bad "SDK copy failure" "rc=$rc s=$s err=$(cat "$T/err")"
+fi
+chmod 644 "$T/sdk-locked/libdev.so.1.0.3"
+
 # --- AppRun hook guard + install ---------------------------------------------------
 fresh_appdir hooks
 ln -s usr/bin/obsbot4linux "$A/AppRun"
