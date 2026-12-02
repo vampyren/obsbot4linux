@@ -2,8 +2,8 @@
 
 A self-contained **AppImage** so end users just download it, `chmod +x`, and run —
 no Qt install, no build. Bundles Qt 6, the QML runtime, the platform plugins
-(xcb + wayland + offscreen), and the OBSBOT SDK (`libdev.so`). Targets **modern
-Linux** (recent glibc) — no old-distro compatibility shims.
+(xcb + offscreen), and the OBSBOT SDK (`libdev.so`). Runs on any host with
+**glibc 2.39 or newer** (Ubuntu 24.04 / Mint 22 and later; any rolling distro).
 
 > **Prebuilt artifact:** `dist/OBSBOT4Linux-x86_64.AppImage` (validated:
 > loads the full GUI headless with no errors; `--self-test` runs discovery +
@@ -15,7 +15,7 @@ Linux** (recent glibc) — no old-distro compatibility shims.
 qt/packaging/build-appimage.sh
 ```
 
-Output: `OBSBOT4Linux-x86_64.AppImage` in the repo root. Then:
+Output: `dist/OBSBOT4Linux-x86_64.AppImage`. Then:
 
 ```sh
 chmod +x OBSBOT4Linux-x86_64.AppImage
@@ -23,10 +23,41 @@ chmod +x OBSBOT4Linux-x86_64.AppImage
 ./OBSBOT4Linux-x86_64.AppImage --self-test
 ```
 
-The script: builds Release → installs into an `AppDir` → bundles `libdev.so` →
-runs `linuxdeploy` + the Qt plugin (which auto-scans `qml/` for the QML modules to
-include) → emits the AppImage. It downloads `linuxdeploy`, `linuxdeploy-plugin-qt`
-and `appimagetool` into `qt/packaging/tools/` on first run.
+The script: builds Release → installs into an `AppDir` → bundles the SDK library
+the binary links → runs `linuxdeploy` + the Qt plugin (which auto-scans `qml/` for
+the QML modules to include) → prunes host-provided libraries → checks the glibc
+ceiling → installs `AppRun` → emits the AppImage. It downloads `linuxdeploy`,
+`linuxdeploy-plugin-qt` and `appimagetool` into `qt/packaging/tools/` on first run.
+
+**Which SDK drop:** `sdk/libdev_v2.1.0_8/` by default; pick another with
+`OBSBOT_SDK_ROOT=/path/to/libdev_v2.1.0_8`. Exactly one SDK library ships — the one
+the binary links — and the build fails otherwise.
+
+### glibc ceiling and host libraries (issue #15)
+Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script).
+`check-glibc-ceiling.sh` reads each file's version-needs table and the build
+**fails**, naming each file and the version it needs, if anything is newer
+(unknown `GLIBC_*` tags fail too). Libraries copied from a newer build machine are
+what trip it, so these come from the user's system instead, like the GPU stack:
+
+- **GLib** (`libglib`/`libgio`/`libgobject`/`libgmodule`/`libgthread`) — v0.3.1
+  shipped the build host's GLib, which needed glibc 2.43.
+- **PulseAudio client** (`libpulse`, its private `libpulsecommon`) — linked by Qt
+  Multimedia; its bundled codec chain (`libsndfile` → `libmp3lame`, …) drifted
+  to glibc 2.43 after a host update.
+
+Libraries only those pulled in are dropped too, once nothing else bundled needs them.
+
+### Startup pre-check (`AppRun`)
+`AppRun` is a small POSIX shell script. Before starting the app it checks,
+offline: the host glibc against the payload's real requirement (embedded at
+build time), and a loader dry-run (`ldd`) of the binary and — when the app will
+use xcb — the xcb platform plugin. Missing or too-old libraries produce a clear
+message with install commands (plus a desktop notification when there is no
+terminal) and exit 127. Anything it cannot determine (non-glibc host, no `ldd`)
+falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.
+
+Tests: `ctest` runs `tests/test-glibc-ceiling.sh` and `tests/test-apprun.sh`.
 
 ### Requirements on the build machine
 - `cmake`, a C++ compiler, and **Qt 6 dev** (`qmake` on PATH).
@@ -78,7 +109,7 @@ the missing libs onto `LD_LIBRARY_PATH` before running (they were pulled from th
 distro's own runtime + the `libxcb-cursor0` package). On a real KDE/GNOME desktop
 you don't need any of that.
 
-Built against Ubuntu's current glibc; runs on modern rolling distros (CachyOS/
-Arch). If a target has an older glibc than the build host, rebuild there.
+The build host may run a newer glibc than 2.39 (it is Ubuntu 26.04 today); the
+ceiling check is what keeps the AppImage within 2.39.
 
 A Flatpak manifest can be added later if Flathub distribution is wanted.

@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Build a self-contained AppImage of the OBSBOT4Linux app.
 #
-# Targets MODERN Linux (recent glibc) — no old-distro compatibility shims. The
-# resulting AppImage bundles Qt 6, the QML runtime, the platform plugins, and the
-# OBSBOT SDK (libdev.so), so end users just download it, `chmod +x`, and run.
+# Minimum supported host: glibc 2.39 (GLIBC_CEILING below) — the build FAILS if
+# any bundled file needs newer. The AppImage bundles Qt 6, the QML runtime, the
+# platform plugins and the OBSBOT SDK (libdev.so); GLib, the PulseAudio client
+# and the GPU/X11 stack come from the user's system. AppRun pre-checks those at
+# startup (offline) and explains anything missing.
 #
 # Usage:
 #   qt/packaging/build-appimage.sh
+#   OBSBOT_SDK_ROOT=/path/to/libdev_v2.1.0_8 qt/packaging/build-appimage.sh
 #
 # Qt discovery: uses `qmake`/`qmake6` from PATH by default. To build against a
 # non-PATH Qt (e.g. the sandbox aqt install), set QMAKE and CMAKE_PREFIX_PATH:
@@ -17,7 +20,11 @@ set -euo pipefail
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)   # qt/packaging
 QT_DIR=$(cd -- "$HERE/.." && pwd)                   # qt/
 REPO=$(cd -- "$QT_DIR/.." && pwd)                   # repo root
-SDK_LIB="$REPO/sdk/libdev_v2.1.0_8/linux/x86_64-release"
+# OBSBOT SDK drop to build against. Default: the repo-local sdk/libdev_v2.1.0_8.
+# Override to pick another drop, e.g. the January build kept in sdk/old/:
+#   OBSBOT_SDK_ROOT="$PWD/sdk/old/libdev_v2.1.0_8" qt/packaging/build-appimage.sh
+SDK_ROOT=$(cd -- "${OBSBOT_SDK_ROOT:-$REPO/sdk/libdev_v2.1.0_8}" && pwd)
+SDK_LIB="$SDK_ROOT/linux/x86_64-release"
 
 BUILD="$QT_DIR/build-appimage"
 APPDIR="$QT_DIR/AppDir"
@@ -64,14 +71,21 @@ ln -sf appimagetool-x86_64.AppImage "$TOOLS/appimagetool"
 
 # --- configure + build + install into AppDir --------------------------------
 rm -rf "$BUILD" "$APPDIR"
-cmake -S "$QT_DIR" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF
+echo ">> OBSBOT SDK:  $SDK_ROOT"
+cmake -S "$QT_DIR" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF \
+      -DSDK_ROOT="$SDK_ROOT"
 cmake --build "$BUILD" -j
 DESTDIR="$APPDIR" cmake --install "$BUILD" --prefix /usr
 
 # --- bundle the OBSBOT SDK (.so + SONAME symlink) ---------------------------
 mkdir -p "$APPDIR/usr/lib"
-cp -av "$SDK_LIB/libdev.so.1.0.3" "$APPDIR/usr/lib/"
-ln -sf libdev.so.1.0.3 "$APPDIR/usr/lib/libdev.so.1"
+# Bundle exactly the SDK library the binary links (its DT_NEEDED soname), never a
+# hard-coded file name: an SDK drop can ship several libdev builds side by side.
+SDK_SONAME=$(readelf -dW "$APPDIR/usr/bin/obsbot4linux" | sed -n 's/.*NEEDED.*\[\(libdev\.so[^]]*\)\].*/\1/p')
+[ -n "$SDK_SONAME" ] && [ -f "$SDK_LIB/$SDK_SONAME" ] ||
+    { echo "error: binary's SDK soname '${SDK_SONAME:-none}' not found in $SDK_LIB" >&2; exit 1; }
+echo ">> SDK library: $SDK_SONAME"
+cp -av "$SDK_LIB/$SDK_SONAME" "$APPDIR/usr/lib/"
 
 # --- Qt plugin config: scan our QML so the right modules are bundled --------
 export QML_SOURCES_PATHS="$QT_DIR/qml"
@@ -138,8 +152,76 @@ rm -f "$APPDIR"/usr/lib/libxcb*.so*        "$APPDIR"/usr/lib/libX11*.so* \
       "$APPDIR"/usr/lib/libEGL*.so*        "$APPDIR"/usr/lib/libgbm*.so* \
       "$APPDIR"/usr/lib/libdrm*.so*        "$APPDIR"/usr/lib/libglapi*.so* 2>/dev/null || true
 
-# NOTE: platform steering (force xcb under a wayland session) is done inside the
-# app binary, gated on $APPDIR/$APPIMAGE — see main.cpp. No AppRun hook needed.
+# System-service client libraries come from the HOST (issue #15). Copies taken
+# from the build machine pin the whole AppImage to that machine's glibc (v0.3.1:
+# GLib needed GLIBC_2.43 via free_sized; a later host update did the same to
+# libmp3lame, pulled in by the PulseAudio client). Both keep a stable ABI and are
+# on every desktop, and the PulseAudio client should match the user's own sound
+# server anyway — the same reasoning as the GPU stack pruned above.
+#   GLib family:      needed by Qt Core/Gui (event loop) and the network plugin.
+#   PulseAudio client: libpulse.so.0 is linked by Qt Multimedia; libpulsecommon
+#                     is its private, version-locked half and must go with it.
+echo ">> using host GLib + PulseAudio client: removing the bundled copies"
+for lib in libglib-2.0.so.0 libgio-2.0.so.0 libgobject-2.0.so.0 \
+           libgmodule-2.0.so.0 libgthread-2.0.so.0 \
+           libpulse.so.0 libpulse-simple.so.0 'libpulsecommon-*.so'; do
+    for f in "$APPDIR"/usr/lib/$lib; do
+        if [ -e "$f" ]; then rm -f "$f"; echo "   removed ${f##*/}"; fi
+    done
+done
+
+# Then drop what only those libraries pulled in — each only once no remaining
+# bundled ELF lists it as NEEDED, repeated until nothing changes (the chains are
+# several deep: libpulsecommon -> libsndfile -> libFLAC -> libogg, ...).
+needed_by_bundle() { # soname -> true if any bundled ELF lists it as NEEDED
+    local deps   # captured first: `grep -q` in a pipe trips pipefail via SIGPIPE
+    deps=$(find "$APPDIR/usr" -type f \( -name '*.so*' -o -path "$APPDIR/usr/bin/*" \) -print0 |
+           xargs -0 -r readelf -dW 2>/dev/null || true)
+    grep -Fq "Shared library: [$1]" <<< "$deps"
+}
+ORPHAN_CANDIDATES="libffi.so.8 libmount.so.1 libblkid.so.1 libselinux.so.1 libpcre2-8.so.0
+    libsndfile.so.1 libFLAC.so.14 libvorbis.so.0 libvorbisenc.so.2 libogg.so.0 libopus.so.0
+    libmpg123.so.0 libmp3lame.so.0 libasyncns.so.0 libapparmor.so.1"
+changed=1
+while [ $changed -eq 1 ]; do
+    changed=0
+    for lib in $ORPHAN_CANDIDATES; do
+        [ -e "$APPDIR/usr/lib/$lib" ] || continue
+        if ! needed_by_bundle "$lib"; then
+            rm -f "$APPDIR/usr/lib/$lib"
+            echo "   removed orphan $lib"
+            changed=1
+        fi
+    done
+done
+for lib in $ORPHAN_CANDIDATES; do
+    if [ -e "$APPDIR/usr/lib/$lib" ]; then echo "   keeping $lib (still needed by another bundled library)"; fi
+done
+
+# Exactly one OBSBOT SDK library may ship, and it must be the one the binary links.
+SDK_FILES=$(find "$APPDIR/usr/lib" -maxdepth 1 -name 'libdev.so*' -printf '%f\n' | sort)
+if [ "$SDK_FILES" != "$SDK_SONAME" ]; then
+    echo "error: bundled SDK files [$(echo $SDK_FILES)] != linked soname [$SDK_SONAME]" >&2
+    exit 1
+fi
+
+# --- glibc ceiling: oldest host glibc this AppImage supports ------------------
+# Every bundled ELF must run on glibc $GLIBC_CEILING (Ubuntu 24.04 / Mint 22).
+# The build FAILS, naming each offending file and the version it needs, if any
+# bundled file requires newer. Raise this only as a deliberate support decision.
+GLIBC_CEILING=2.39
+GLIBC_REQUIRED=$("$HERE/check-glibc-ceiling.sh" "$APPDIR" "$GLIBC_CEILING" --print-max) ||
+    { echo "error: bundled payload exceeds the glibc $GLIBC_CEILING ceiling (see above) — build stopped" >&2; exit 1; }
+
+# --- AppRun: offline compatibility pre-check, then exec the app --------------
+# Replaces linuxdeploy's AppRun symlink. Platform steering (force xcb under a
+# Wayland session) stays inside the binary — see main.cpp.
+rm -f "$APPDIR/AppRun"
+sed "s/@GLIBC_REQUIRED@/$GLIBC_REQUIRED/" "$HERE/AppRun" > "$APPDIR/AppRun"
+chmod 755 "$APPDIR/AppRun"
+grep -q "^GLIBC_REQUIRED='$GLIBC_REQUIRED'\$" "$APPDIR/AppRun" ||
+    { echo "error: AppRun glibc requirement was not embedded" >&2; exit 1; }
+echo ">> AppRun installed (requires glibc >= $GLIBC_REQUIRED)"
 
 # --- build the AppImage from the pruned AppDir ------------------------------
 rm -f "$OUT"

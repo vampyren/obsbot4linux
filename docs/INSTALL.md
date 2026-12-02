@@ -35,8 +35,8 @@ The `sdk/` folder is git-ignored, so it never gets committed or published.
 
 ## 2. Prebuilt AppImage (easiest)
 
-For modern 64-bit Linux with a recent glibc (rolling distros like Arch/CachyOS,
-current Ubuntu/Fedora, etc.):
+For 64-bit Linux with **glibc 2.39 or newer**: Arch/CachyOS and other rolling
+distros, Ubuntu 24.04+, Linux Mint 22+, Debian 13+, Fedora 40+.
 
 ```sh
 chmod +x OBSBOT4Linux-x86_64.AppImage
@@ -47,8 +47,13 @@ chmod +x OBSBOT4Linux-x86_64.AppImage
 ```
 
 The AppImage bundles Qt, the QML runtime and the OBSBOT SDK; it uses your
-system's GPU/OpenGL and X11/xcb libraries (so it runs on KDE and GNOME via
-XWayland). Nothing is installed system-wide.
+system's GPU/OpenGL, X11/xcb, GLib and PulseAudio client libraries (all present
+on any KDE or GNOME desktop; it runs on Wayland via XWayland). Nothing is
+installed system-wide.
+
+If something it needs is missing or too old, it says so before starting, with
+the package to install; launched from a file manager, it also shows a desktop
+notification. To skip that check: `OBSBOT4LINUX_SKIP_PREFLIGHT=1 ./OBSBOT4Linux-x86_64.AppImage`.
 
 **FUSE note:** AppImages mount via FUSE2. If your distro only ships FUSE3 and you
 get a mount error, either install FUSE2 (`sudo pacman -S fuse2` on Arch) or run:
@@ -153,6 +158,8 @@ host GL/X11 libraries so the target's own drivers are used. See
 | `libdev.so not found` at configure | Place the SDK under `sdk/` (section 1) or pass `-DSDK_ROOT=…`. |
 | Camera not detected (`--self-test` says NO DEVICE) | Check USB; ensure you're in the `video` group; close other apps holding the camera. |
 | AppImage won't mount | Install FUSE2 or use `--appimage-extract-and-run`. |
+| `OBSBOT4Linux cannot start on this system` — missing system library | Install the package it names (e.g. `glib2` / `libpulse` on Arch). |
+| `OBSBOT4Linux cannot start on this system` — glibc too old | The AppImage needs glibc 2.39+; use a newer distro release or build from source. |
 | `QRhiGles2: Failed to create context` | `QT_QUICK_BACKEND=software ./…AppImage`. |
 | Wants a specific platform | `QT_QPA_PLATFORM=xcb` (or `wayland`) before the binary. |
 | Preview shows MJPEG warnings | Harmless camera-stream quirks; the app runs `ffplay -loglevel error` to hide them. |

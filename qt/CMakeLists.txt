@@ -12,7 +12,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
 # ---- Vendored OBSBOT SDK (repo-local) --------------------------------------
-set(SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/libdev_v2.1.0_8")
+# Override with -DSDK_ROOT=… to build against another SDK drop (e.g. the
+# January build kept in sdk/old/ — see docs/dev/SDK_REDROP_2026-05.md).
+set(SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/libdev_v2.1.0_8"
+    CACHE PATH "OBSBOT SDK root (contains include/ and linux/x86_64-release/)")
 set(SDK_INC  "${SDK_ROOT}/include")
 set(SDK_LIB  "${SDK_ROOT}/linux/x86_64-release")
 
@@ -112,4 +115,12 @@ if(BUILD_TESTS)
     add_executable(settings_roundtrip_test tests/settings_roundtrip_test.cpp src/Settings.cpp)
     target_link_libraries(settings_roundtrip_test PRIVATE Qt6::Core)
     add_test(NAME settings_roundtrip COMMAND settings_roundtrip_test)
+
+    # AppImage packaging scripts (issue #15): glibc ceiling check + AppRun pre-check.
+    find_program(BASH_PROGRAM bash REQUIRED)
+    add_test(NAME appimage_glibc_ceiling
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-glibc-ceiling.sh)
+    add_test(NAME appimage_apprun_preflight
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-apprun.sh)
+    set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight PROPERTIES TIMEOUT 60)
 endif()

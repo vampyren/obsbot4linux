@@ -40,7 +40,7 @@ Where the camera / SDK genuinely supports a feature, it's wired to a real call a
 
 ## Quick start
 
-**Prebuilt AppImage** (easiest — modern 64-bit Linux):
+**Prebuilt AppImage** (easiest — 64-bit Linux with glibc 2.39+):
 
 ```sh
 chmod +x OBSBOT4Linux-x86_64.AppImage
@@ -79,7 +79,7 @@ This app links OBSBOT's proprietary **`libdev`** SDK, which is **not included** 
 
 ## Platform & compatibility
 
-- Linux, x86-64, modern glibc.
+- Linux, x86-64, glibc 2.39 or newer for the AppImage (Arch/CachyOS, Ubuntu 24.04+, Mint 22+, Debian 13+, Fedora 40+).
 - KDE Plasma and GNOME (and other desktops); runs under Wayland via XWayland, or natively on X11.
 - **Cameras:** OBSBOT Tiny 3 today. The architecture is model-agnostic (the SDK exposes a shared `Device` API), so support for other OBSBOT models can be added as they're tested.
 - The GTK proof-of-concept it grew from is kept under `gui/` for reference.

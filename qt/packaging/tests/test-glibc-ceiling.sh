@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Tests for qt/packaging/check-glibc-ceiling.sh (issue #15).
+# Real ELF fixtures are compiled with the host C compiler; the non-numeric and
+# unknown-tag cases use a stub readelf so they do not depend on the toolchain.
+set -uo pipefail
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+CHECK=${CHECK:-"$HERE/../check-glibc-ceiling.sh"}
+CC=${CC:-cc}
+T=$(mktemp -d)
+trap 'rm -rf -- "$T"' EXIT
+
+pass=0; fail=0
+ok()   { pass=$((pass + 1)); echo "ok   - $1"; }
+bad()  { fail=$((fail + 1)); echo "FAIL - $1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
+
+# run <dir> <ceiling> [--print-max] -> sets rc, out (stdout), err (stderr)
+run() {
+    out=$("$CHECK" "$@" 2>"$T/err"); rc=$?
+    err=$(cat "$T/err")
+}
+
+# --- fixtures ----------------------------------------------------------------
+mkdir -p "$T/low" "$T/mixed/sub" "$T/relr" "$T/nonelf"
+cat > "$T/puts.c" <<'EOF'
+#include <stdio.h>
+void hello(void) { puts("hi"); }
+EOF
+# GLIBC_ABI_DT_RELR only appears when there are relative relocations to pack.
+cat > "$T/relr.c" <<'EOF'
+static int a, b, c, d;
+int *table[] = { &a, &b, &c, &d, &a, &b, &c, &d };
+EOF
+"$CC" -shared -fPIC -o "$T/low/liblow.so.1" "$T/puts.c" || { echo "cannot compile fixtures"; exit 2; }
+cp "$T/low/liblow.so.1" "$T/mixed/liblow.so.1"
+ln -s liblow.so.1 "$T/low/liblow.so"            # symlinks must not be scanned twice
+echo 'not an ELF file' > "$T/nonelf/readme.txt"
+
+# 1. A file within the ceiling passes; --print-max prints its requirement.
+run "$T/low" 2.39 --print-max
+low_max=$out
+if [ $rc -eq 0 ] && [[ $out =~ ^2\.[0-9]+(\.[0-9]+)?$ ]] && [[ $err == *"1 ELF files"* ]]; then
+    ok "within ceiling passes, prints max ($out), symlink not double-counted"
+else bad "within ceiling passes" "rc=$rc out=$out err=$err"; fi
+
+# 2. Over the ceiling fails and names the file and the version it needs.
+run "$T/low" 2.0
+if [ $rc -eq 1 ] && [[ $err == *"liblow.so.1: requires GLIBC_$low_max (ceiling is 2.0)"* ]]; then
+    ok "over ceiling fails naming file + version"
+else bad "over ceiling fails naming file + version" "rc=$rc err=$err"; fi
+
+# 3. Exactly at the ceiling passes (ceiling is inclusive).
+run "$T/low" "$low_max"
+[ $rc -eq 0 ] && ok "requirement equal to ceiling passes" || bad "equal to ceiling passes" "rc=$rc err=$err"
+
+# 4. Only the offending file is reported, with its path relative to the root.
+"$CC" -shared -fPIC -o "$T/mixed/sub/libother.so" "$T/puts.c"
+run "$T/mixed" 2.0
+if [ $rc -eq 1 ] && [[ $err == *"liblow.so.1: requires"* ]] && [[ $err == *"sub/libother.so: requires"* ]]; then
+    ok "every offending file is listed, relative path"
+else bad "every offending file is listed" "rc=$rc err=$err"; fi
+
+# 5. Non-ELF files are ignored.
+run "$T/nonelf" 2.39 --print-max
+[ $rc -eq 0 ] && [ "$out" = 0 ] && ok "non-ELF files ignored" || bad "non-ELF files ignored" "rc=$rc out=$out err=$err"
+
+# 6. A real high requirement (free_sized is GLIBC_2.43) — only where the host
+#    toolchain can produce one; the stub cases below cover the logic regardless.
+cat > "$T/high.c" <<'EOF'
+#include <stdlib.h>
+void free_sized(void *, size_t);
+void drop(void *p) { free_sized(p, 8); }
+EOF
+mkdir -p "$T/high"
+if "$CC" -shared -fPIC -o "$T/high/libhigh.so" "$T/high.c" 2>/dev/null &&
+   readelf -VW "$T/high/libhigh.so" | grep -q 'GLIBC_2.43'; then
+    run "$T/high" 2.39
+    if [ $rc -eq 1 ] && [[ $err == *"libhigh.so: requires GLIBC_2.43 (ceiling is 2.39)"* ]]; then
+        ok "real GLIBC_2.43 file (the v0.3.1 failure) is rejected at 2.39"
+    else bad "real GLIBC_2.43 file rejected" "rc=$rc err=$err"; fi
+else
+    echo "skip - real GLIBC_2.43 fixture (host glibc < 2.43); covered by stub case 8"
+fi
+
+# --- stub readelf for tags a compiler will not reliably emit ------------------
+mkdir -p "$T/stub" "$T/tagdir"
+printf '\177ELF' > "$T/tagdir/libtag.so"        # ELF magic is all is_elf checks
+cat > "$T/stub/readelf" <<'EOF'
+#!/bin/sh
+cat <<OUT
+Version symbols section '.gnu.version' contains 3 entries:
+ Addr: 0x0  Offset: 0x0  Link: 3 (.dynsym)
+  000:   0 (*local*)       2 (GLIBC_9.99)
+
+Version needs section '.gnu.version_r' contains 1 entry:
+ Addr: 0x0  Offset: 0x0  Link: 4 (.dynstr)
+  000000: Version: 1  File: libc.so.6  Cnt: 2
+  0x0010:   Name: GLIBC_2.2.5  Flags: none  Version: 3
+  0x0020:   Name: $STUB_TAG  Flags: none  Version: 2
+OUT
+EOF
+chmod +x "$T/stub/readelf"
+stub_run() { STUB_TAG=$1 READELF="$T/stub/readelf" run "$T/tagdir" "$2" --print-max; }
+
+# 7. GLIBC_ABI_DT_RELR maps to 2.36: passes at 2.39, fails at 2.35.
+stub_run GLIBC_ABI_DT_RELR 2.39
+[ $rc -eq 0 ] && [ "$out" = 2.36 ] && ok "GLIBC_ABI_DT_RELR counts as 2.36 (passes 2.39)" || bad "DT_RELR passes 2.39" "rc=$rc out=$out err=$err"
+stub_run GLIBC_ABI_DT_RELR 2.35
+[ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_2.36"* ]] && ok "GLIBC_ABI_DT_RELR fails at 2.35" || bad "DT_RELR fails 2.35" "rc=$rc err=$err"
+
+# 8. A numeric tag above the ceiling fails; versions compare numerically (2.43 > 2.4).
+stub_run GLIBC_2.43 2.39
+[ $rc -eq 1 ] && [[ $err == *"libtag.so: requires GLIBC_2.43 (ceiling is 2.39)"* ]] && ok "GLIBC_2.43 fails at 2.39" || bad "GLIBC_2.43 fails" "rc=$rc err=$err"
+stub_run GLIBC_2.4 2.39
+[ $rc -eq 0 ] && [ "$out" = 2.4 ] && ok "GLIBC_2.4 is below 2.39 (numeric compare)" || bad "numeric compare" "rc=$rc out=$out err=$err"
+
+# 9. Fail-closed: GLIBC_PRIVATE and unknown non-numeric tags are failures.
+stub_run GLIBC_PRIVATE 2.39
+[ $rc -eq 1 ] && [[ $err == *"unrecognised glibc tag GLIBC_PRIVATE"* ]] && ok "GLIBC_PRIVATE fails closed" || bad "GLIBC_PRIVATE fails closed" "rc=$rc err=$err"
+stub_run GLIBC_ABI_SOMETHING_NEW 2.39
+[ $rc -eq 1 ] && [[ $err == *"GLIBC_ABI_SOMETHING_NEW"* ]] && ok "unknown tag fails closed" || bad "unknown tag fails closed" "rc=$rc err=$err"
+
+# 10. Tags in the version DEFINITION or SYMBOLS sections are not requirements.
+#     (The stub's symbols section mentions GLIBC_9.99; it must be ignored.)
+stub_run GLIBC_2.30 2.39
+[ $rc -eq 0 ] && [ "$out" = 2.30 ] && ok "only the version-needs section counts" || bad "version-needs only" "rc=$rc out=$out err=$err"
+
+# 11. A readelf failure on an ELF file is an error, not a silent pass.
+printf '#!/bin/sh\nexit 1\n' > "$T/stub/readelf"
+READELF="$T/stub/readelf" run "$T/tagdir" 2.39
+[ $rc -eq 2 ] && ok "readelf failure is an error (exit 2)" || bad "readelf failure is an error" "rc=$rc err=$err"
+
+# 12. Usage errors.
+run "$T/does-not-exist" 2.39; [ $rc -eq 2 ] && ok "missing dir is a usage error" || bad "missing dir" "rc=$rc"
+run "$T/low" two;             [ $rc -eq 2 ] && ok "bad ceiling is a usage error" || bad "bad ceiling" "rc=$rc"
+
+echo "# $pass passed, $fail failed"
+[ $fail -eq 0 ]
