@@ -35,7 +35,7 @@ SDK_ROOT_DEFAULT="$REPO/sdk/old/libdev_v2.1.0_8"
 SDK_ROOT_REQ=${OBSBOT_SDK_ROOT:-$SDK_ROOT_DEFAULT}
 if [ ! -d "$SDK_ROOT_REQ" ]; then
     echo "error: OBSBOT SDK drop not found at $SDK_ROOT_REQ" >&2
-    echo "       (the approved January build is expected in sdk/old/; see docs/INSTALL.md)" >&2
+    echo "       (the approved January build is expected in sdk/old/; see docs/dev/SDK_REDROP_2026-05.md §9)" >&2
     exit 1
 fi
 SDK_ROOT=$(cd -- "$SDK_ROOT_REQ" && pwd)
