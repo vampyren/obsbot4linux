@@ -44,8 +44,10 @@ fi
 FLOOR=$1 GLIBC_WANT=$2 TARGET=$3
 LAUNCH_SECONDS=${FLOOR_LAUNCH_SECONDS:-60}   # how long the window may take (tests shorten it)
 SELFTEST_SECONDS=${FLOOR_SELFTEST_SECONDS:-60}  # how long --self-test may take (tests shorten it)
-case $LAUNCH_SECONDS in ''|*[!0-9]*|0*) echo "error: FLOOR_LAUNCH_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
-case $SELFTEST_SECONDS in ''|*[!0-9]*|0*) echo "error: FLOOR_SELFTEST_SECONDS must be a whole number of seconds" >&2; exit 2 ;; esac
+# Whole seconds, no leading zero (shell arithmetic would read it as octal),
+# at most 6 digits (larger values overflow the millisecond arithmetic).
+case $LAUNCH_SECONDS in ''|*[!0-9]*|0*|???????*) echo "error: FLOOR_LAUNCH_SECONDS must be a whole number of seconds (1-999999)" >&2; exit 2 ;; esac
+case $SELFTEST_SECONDS in ''|*[!0-9]*|0*|???????*) echo "error: FLOOR_SELFTEST_SECONDS must be a whole number of seconds (1-999999)" >&2; exit 2 ;; esac
 FLOOR_ID=ubuntu FLOOR_VERSION=24.04
 EXE_REL=usr/bin/obsbot4linux
 
@@ -128,8 +130,11 @@ done < "$LIST"
 # resolve. A needed library named by an absolute path is refused too: it is
 # the build machine's path, and so is an absolute search path entry, with one
 # exception: the January SDK's libdev.so.1.0.3 carries exactly this one from
-# OBSBOT's build machine (the build pins that SDK by checksum and does not
-# modify it). Any other file or entry is refused.
+# OBSBOT's build machine (the build pins OBSBOT's original file by checksum;
+# linuxdeploy then only strips it and turns its trailing empty entry into
+# $ORIGIN). Any other file or entry is refused. Adopting another SDK means
+# changing this line and the file name below, with APPROVED_SDK_* in
+# build-appimage.sh.
 SDK_BUILD_RUNPATH=/home/qy/workspace/obsbot_device_2026_1_19/obsbot_device/build/rundir/RelWithDebInfo/lib
 # ($ORIGIN, the file's own directory, is fine.)
 for rel in "${!role[@]}"; do

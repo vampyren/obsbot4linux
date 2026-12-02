@@ -14,6 +14,7 @@
 #     the downloaded .deb files are kept so the floor can be rebuilt offline.
 # Refuses to touch an existing DEST/rootfs.
 set -euo pipefail
+unset CDPATH                            # cd must not print or search: paths below are captured
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 IMAGE=ubuntu-base-24.04.5-base-amd64.tar.gz
 IMAGE_URL=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/$IMAGE

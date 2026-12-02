@@ -12,7 +12,7 @@
 set -uo pipefail
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-CHECK=${FLOOR_CHECK:-"$HERE/../floor-check.sh"}
+CHECK=$(realpath -- "${FLOOR_CHECK:-"$HERE/../floor-check.sh"}")
 CC=${CC:-cc}
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
@@ -491,9 +491,12 @@ win_appdir early -DLIFETIME=60 -DSELFTEST_RC=3 -DNO_WINDOW
 SECONDS=0; FLOOR_LAUNCH_SECONDS=60 run "$FLOOR" 2.39 "$A"; took=$SECONDS
 [ $rc -eq 1 ] && [[ $out == *"the app exited before showing its window"* ]] && [ $took -lt 45 ] &&
     ok "an app that exits before its window is reported as such, without waiting out the limit" || bad "exit before window" "rc=$rc took=${took}s $out"
-for lim in 2.5 08; do
-    FLOOR_LAUNCH_SECONDS=$lim run "$FLOOR" 2.39 "$A"
-    [ $rc -eq 2 ] && [[ $out == *"whole number of seconds"* ]] && ok "launch limit '$lim' is refused up front" || bad "launch limit $lim" "rc=$rc $out"
+for lim in 2.5 08 1000000; do
+    for var in FLOOR_LAUNCH_SECONDS FLOOR_SELFTEST_SECONDS; do
+        env "$var=$lim" "$CHECK" "$FLOOR" 2.39 "$A" > "$T/lim.out" 2>&1; rc=$?; out=$(cat "$T/lim.out")
+        [ $rc -eq 2 ] && [[ $out == *"$var must be a whole number of seconds"* ]] &&
+            ok "$var='$lim' is refused up front" || bad "limit $var=$lim" "rc=$rc $out"
+    done
 done
 win_appdir hang -DLIFETIME=60 -DSELFTEST_RC=3 -DHANG
 FLOOR_LAUNCH_SECONDS=3 run "$FLOOR" 2.39 "$A"

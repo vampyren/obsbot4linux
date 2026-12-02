@@ -46,7 +46,8 @@ the AppDir. The log shows `>> SDK library: libdev.so.1.0.3 (approved, sha256
 8c8bc23559e21cd5…)`. The copy inside the AppImage has a different SHA-256
 (`f7ef6d6f…`): linuxdeploy strips its debug information and appends `$ORIGIN` to
 its library search path; the code is the approved build's. Adopting a different
-SDK means changing those two pinned lines on purpose.
+SDK means changing those two pinned lines on purpose, and the SDK's file name
+and build search path (`SDK_BUILD_RUNPATH`) in `floor-check.sh`.
 
 ### Runtime ceilings and host libraries (issue #15)
 Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script) and
@@ -94,8 +95,9 @@ file and fails if any step fails:
    empty entry in its library search path (RPATH/RUNPATH), or an absolute one
    (a build-machine path). `$ORIGIN` entries are fine. One exception: the
    January SDK's `usr/lib/libdev.so.1.0.3` may keep exactly the absolute entry
-   OBSBOT built it with (the build pins that SDK by checksum and ships it
-   unmodified); any other file or entry is refused. (Each plugin
+   OBSBOT built it with (the build pins OBSBOT's original file by checksum;
+   linuxdeploy only adds `$ORIGIN`, see above); any other file or entry is
+   refused. (Each plugin
    is opened on its own: a clash between two plugins that bring different
    copies of one library is not covered.) Every bundled
    library must be loaded by one of those runs; a library nothing loads (today
