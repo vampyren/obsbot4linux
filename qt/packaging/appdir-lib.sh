@@ -24,7 +24,8 @@ ORPHAN_CANDIDATES=(
 )
 
 # is_elf FILE: true when FILE starts with the ELF magic (judged by content, not name).
-is_elf() { [ "$(head -c 4 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]; }
+# Pure bash (no subprocesses): it runs on every file of a ~1,700-file AppDir.
+is_elf() { local m=''; LC_ALL=C IFS= read -r -d '' -n 4 m < "$1" 2>/dev/null; [ "$m" = $'\x7fELF' ]; }
 
 # elf_soname FILE: the file's DT_SONAME, or its file name when it has none.
 elf_soname() {
@@ -181,55 +182,70 @@ record_host_exports() {
     done
 }
 
-# check_host_symbols APPDIR EXPORTS REFERENCE: every strong undefined symbol of a
-# bundled ELF that one of the recorded host-provided libraries exports (and that
-# nothing bundled defines) must be in REFERENCE. Also fails when a bundled ELF
-# needs a host-provided library whose exports were never recorded. Lists each
-# offending file and symbol; prints a one-line summary on success.
+# check_host_symbols APPDIR EXPORTS REFERENCE: fail closed unless
+#  - every host-provided soname a bundled ELF needs is in REFERENCE, with
+#    recorded exports, and
+#  - every strong undefined symbol of a bundled ELF that a recorded host library
+#    exports is exported by that same soname in REFERENCE. A bundled library
+#    defining the same name does NOT excuse it: whether that definition wins
+#    depends on load order and dlopen scope, which this check cannot see.
+# Any nm failure, or a payload that needs host libraries but imports nothing
+# from them, is an error rather than a vacuous pass. Lists each offending file
+# and symbol; prints a one-line summary on success.
 check_host_symbols() {
-    local d f rel so n pat label
+    local d f rel so n=0 pat label
     [ -s "$2" ] || { echo "error: no host-library exports recorded in $2" >&2; return 1; }
     [ -s "$3" ] || { echo "error: reference symbol list $3 is missing or empty" >&2; return 1; }
     label=$(sed -n 's/^# reference: //p' "$3" | head -n 1)
+    label=${label:-the reference}
     d=$(mktemp -d) || return 1
-    : > "$d/def"; : > "$d/undef"; : > "$d/needed"
+    : > "$d/undef"; : > "$d/needed"
     while IFS= read -r -d '' f; do
         is_elf "$f" || continue
         rel=${f#"$1"/}
-        nm -D --defined-only "$f" 2>/dev/null | awk 'NF >= 3 { s = $NF; sub(/@.*/, "", s); print s }' >> "$d/def"
-        nm -D --undefined-only "$f" 2>/dev/null |
-            awk -v r="$rel" '$1 == "U" { s = $2; sub(/@.*/, "", s); print r, s }' >> "$d/undef"
+        if ! nm -D --undefined-only "$f" > "$d/nm" 2>"$d/nm.err"; then
+            echo "error: nm cannot read $rel: $(head -n 1 "$d/nm.err")" >&2; n=1; continue
+        fi
+        awk -v r="$rel" '$1 == "U" { s = $2; sub(/@.*/, "", s); print r, s }' "$d/nm" >> "$d/undef"
         elf_needed "$f" | awk -v r="$rel" 'NF { print r, $1 }' >> "$d/needed"
     done < <(find "$1/usr" -type f -print0)
-    # A needed host-provided soname with no recorded exports cannot be checked: refuse.
-    n=0
+    # Needed host-provided sonames: must be recorded and present in the floor.
     while read -r rel so; do
         for pat in "${HOST_PROVIDED_LIBS[@]}"; do
             # shellcheck disable=SC2254
             case $so in $pat)
+                echo "$so" >> "$d/needed-host"
                 if ! awk -v so="$so" '$1 == so { found = 1; exit } END { exit !found }' "$2"; then
                     echo "error: $rel needs host library $so, whose symbols were not recorded" >&2; n=1
+                fi
+                if ! awk -v so="$so" '$1 == so { found = 1; exit } END { exit !found }' "$3"; then
+                    echo "error: $rel needs host library $so, which $label does not have" >&2; n=1
                 fi ;;
             esac
         done
     done < "$d/needed"
-    awk -v label="${label:-the reference}" '
-        FILENAME == ARGV[1] { from[$2] = $1; next }
-        FILENAME == ARGV[2] { if ($1 !~ /^#/ && NF >= 2) floor[$2] = 1; next }
-        FILENAME == ARGV[3] { def[$1] = 1; next }
-        ($2 in from) && !($2 in def) {
-            if (!(($1 SUBSEP $2) in seen)) { seen[$1, $2] = 1; used[$2] = 1 }
-            if (!($2 in floor) && !(($1 SUBSEP $2) in told)) {
+    awk -v label="$label" -v musthave="$([ -s "$d/needed-host" ] && echo 1 || echo 0)" '
+        FILENAME == ARGV[1] { hx[$2] = hx[$2] " " $1; next }
+        FILENAME == ARGV[2] { if ($1 !~ /^#/ && NF >= 2) floor[$1, $2] = 1; next }
+        ($2 in hx) {
+            used[$2] = 1
+            m = split(hx[$2], sos, " "); okay = 0
+            for (i = 1; i <= m; i++) if ((sos[i], $2) in floor) okay = 1
+            if (!okay && !(($1, $2) in told)) {
                 told[$1, $2] = 1
-                printf "%s: needs %s from %s, which %s does not provide\n", $1, $2, from[$2], label > "/dev/stderr"
+                printf "%s: needs %s from%s, which %s does not provide\n", $1, $2, hx[$2], label > "/dev/stderr"
                 bad = 1
             }
         }
         END {
-            if (bad) exit 1
             for (s in used) k++
+            if (bad) exit 1
+            if (k == 0 && musthave) {
+                print "error: the payload needs host GLib/PulseAudio but no imports from them were found" > "/dev/stderr"
+                exit 1
+            }
             printf "host library symbol check OK: %d symbols from host GLib/PulseAudio, all in %s\n", k, label
-        }' "$2" "$3" "$d/def" "$d/undef" || n=1
+        }' "$2" "$3" "$d/undef" || n=1
     rm -rf -- "$d"
     return $n
 }

@@ -169,18 +169,29 @@ L="$A/usr/lib"
 "$CC" -shared -fPIC -Wl,--no-as-needed -o "$L/libQt6Core.so.6" -Wl,-soname,libQt6Core.so.6 "$H/qt.c" \
       "$L/libshadow.so.1" "$L/libglib-2.0.so.0" || exit 2
 "$CC" -Wl,--no-as-needed -Wl,-rpath-link,"$L" -o "$A/usr/bin/obsbot4linux" "$T/main.c" "$L/libQt6Core.so.6" || exit 2
+printf 'not an ELF\n' > "$A/usr/lib/notes.txt"; printf 'import QtQuick\n' > "$A/usr/plugins/x/Main.qml"
 record_host_exports "$A" "$H/exports"
 grep -qx 'libglib-2.0.so.0 g_new' "$H/exports" && ok "build-host GLib exports recorded by soname" || bad "exports recorded" "$(cat "$H/exports")"
 remove_host_provided "$A" >/dev/null
-{ echo '# reference: Test floor (GLib 2.old)'; echo 'libglib-2.0.so.0 g_old'; } > "$H/ref-old"
+{ echo '# reference: Test floor (GLib 2.old)'; printf 'libglib-2.0.so.0 %s\n' g_old g_shadowed; } > "$H/ref-old"
 { cat "$H/ref-old"; echo 'libglib-2.0.so.0 g_new'; } > "$H/ref-new"
-out=$(check_host_symbols "$A" "$H/exports" "$H/ref-new" 2>&1) &&
-    [[ $out == *"check OK: 2 symbols"* ]] &&
-    ok "payload whose GLib calls the floor provides passes (weak + bundled-defined not counted)" || bad "floor passes" "$out"
+out=$(check_host_symbols "$A" "$H/exports" "$H/ref-new" 2>&1) && [[ $out == *"check OK: 3 symbols"* ]] &&
+    ok "payload whose GLib calls the floor provides passes (weak imports and non-ELF files ignored)" || bad "floor passes" "$out"
 if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-old" 2>&1); then bad "symbol newer than the floor must fail" "$out"
 else [[ $out == *"usr/lib/libQt6Core.so.6: needs g_new from libglib-2.0.so.0, which Test floor (GLib 2.old) does not provide"* ]] &&
-    [[ $out != *g_weakly* ]] && [[ $out != *g_shadowed* ]] &&
+    [[ $out != *g_weakly* ]] &&
     ok "a GLib symbol the floor lacks fails, naming file, symbol and library" || bad "newer symbol message" "$out"; fi
+# A bundled library defining the same name does not excuse the import.
+{ echo '# reference: Test floor'; printf 'libglib-2.0.so.0 %s\n' g_old g_new; } > "$H/ref-noshadow"
+if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-noshadow" 2>&1); then bad "bundled definition must not hide a host import" "$out"
+else [[ $out == *"needs g_shadowed from libglib-2.0.so.0"* ]] && ok "a same-named bundled definition does not excuse a host import" ||
+    bad "shadowed import message" "$out"; fi
+# The floor is per library: the right name under another soname is not enough,
+# and a needed host soname missing from the floor fails.
+{ echo '# reference: Test floor'; printf 'libgio-2.0.so.0 %s\n' g_old g_new g_shadowed; } > "$H/ref-wrongso"
+if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-wrongso" 2>&1); then bad "symbol under another soname must fail" "$out"
+else [[ $out == *"needs host library libglib-2.0.so.0, which Test floor does not have"* ]] && [[ $out == *"needs g_new from"* ]] &&
+    ok "floor is matched per soname; a needed soname absent from it fails" || bad "per-soname message" "$out"; fi
 : > "$H/empty"
 check_host_symbols "$A" "$H/empty" "$H/ref-new" >/dev/null 2>&1 && bad "no recorded exports must fail" ||
     ok "missing recorded exports fail closed"
@@ -190,6 +201,42 @@ else [[ $out == *"needs host library libglib-2.0.so.0, whose symbols were not re
     ok "a needed host library with no recorded exports fails closed" || bad "unrecorded host lib message" "$out"; fi
 check_host_symbols "$A" "$H/exports" "$H/nonexistent" >/dev/null 2>&1 && bad "missing reference must fail" ||
     ok "missing reference list fails"
+# An ELF nm cannot read fails the check instead of being skipped.
+printf '\177ELF-truncated' > "$A/usr/lib/libbroken.so.1"
+if out=$(check_host_symbols "$A" "$H/exports" "$H/ref-new" 2>&1); then bad "unreadable ELF must fail" "$out"
+else [[ $out == *"nm cannot read usr/lib/libbroken.so.1"* ]] && ok "an ELF nm cannot read fails the check" || bad "nm failure message" "$out"; fi
+rm -f "$A/usr/lib/libbroken.so.1"
+# Needs host GLib but imports nothing from it: no vacuous pass.
+fresh_appdir hostsym-none
+"$CC" -shared -fPIC -o "$A/usr/lib/libglib-2.0.so.0" -Wl,-soname,libglib-2.0.so.0 "$H/glib.c" || exit 2
+so "$A/usr/lib/libquiet.so.1" libquiet.so.1 "$A/usr/lib/libglib-2.0.so.0"
+record_host_exports "$A" "$H/exports-none"; remove_host_provided "$A" >/dev/null
+if out=$(check_host_symbols "$A" "$H/exports-none" "$H/ref-new" 2>&1); then bad "zero imports with a needed host lib must fail" "$out"
+else [[ $out == *"no imports from them were found"* ]] && ok "zero imports from a needed host library is an error, not a pass" ||
+    bad "zero-import message" "$out"; fi
+
+# --- host-abi/make-reference.sh --------------------------------------------------
+MAKE_REF=${MAKE_REF:-"$HERE/../host-abi/make-reference.sh"}
+RF="$T/rootfs"; RL="$RF/usr/lib/x86_64-linux-gnu"; mkdir -p "$RL/pulseaudio" "$RF/var/lib/dpkg"
+for n in glib gio gobject gmodule gthread; do
+    echo "void ${n}_fn(void){}" > "$T/$n.c"
+    "$CC" -shared -fPIC -o "$RL/lib$n-2.0.so.0.8000.0" -Wl,-soname,"lib$n-2.0.so.0" "$T/$n.c" || exit 2
+    ln -s "lib$n-2.0.so.0.8000.0" "$RL/lib$n-2.0.so.0"
+done
+echo 'void pa_fn(void){}' > "$T/pa.c"; echo 'void pa_common_fn(void){}' > "$T/pac.c"
+"$CC" -shared -fPIC -o "$RL/libpulse.so.0.24.2" -Wl,-soname,libpulse.so.0 "$T/pa.c" || exit 2
+"$CC" -shared -fPIC -o "$RL/libpulse-simple.so.0.1.1" -Wl,-soname,libpulse-simple.so.0 "$T/pa.c" || exit 2
+"$CC" -shared -fPIC -o "$RL/pulseaudio/libpulsecommon-16.1.so" -Wl,-soname,libpulsecommon-16.1.so "$T/pac.c" || exit 2
+printf 'Package: libglib2.0-0t64\nVersion: 2.80.0-1\n\nPackage: libpulse0\nVersion: 1:16.1-1\n\n' > "$RF/var/lib/dpkg/status"
+if out=$("$MAKE_REF" "$RF" "Fake 24.04" 2>&1); then
+    [[ $out == *"# reference: Fake 24.04"* ]] && [[ $out == *"libglib2.0-0t64 2.80.0-1"* ]] &&
+    [[ $out == *"libgthread-2.0.so.0 gthread_fn"* ]] && [[ $out == *"libpulsecommon-16.1.so pa_common_fn"* ]] &&
+        ok "make-reference lists every host library, incl. libpulsecommon in pulseaudio/" || bad "make-reference content" "$out"
+else bad "make-reference on a complete rootfs" "$out"; fi
+rm -f "$RL"/libgthread-2.0.so.0*
+if out=$("$MAKE_REF" "$RF" "Fake" 2>&1); then bad "make-reference must fail when a host library is missing" "$out"
+else [[ $out == *"no library matching libgthread-2.0.so*"* ]] && ok "make-reference fails when a host library is missing" ||
+    bad "make-reference missing message" "$out"; fi
 
 # A failed SDK copy stops bundle_sdk (it runs inside $(...), where set -e does not).
 fresh_appdir copyfail
