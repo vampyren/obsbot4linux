@@ -87,8 +87,9 @@ cmake -S qt -B qt/build -DCMAKE_BUILD_TYPE=Release
 cmake --build qt/build -j
 ```
 
-The build links the vendored `libdev_v2.1.0_8/linux/x86_64-release/libdev.so` with
-an rpath to that directory — no global SDK install, no sudo.
+The build links the vendored SDK's `libdev.so` with an rpath to its directory — no
+global SDK install, no sudo. (Since v0.3.2 the default drop is the January build in
+`sdk/old/libdev_v2.1.0_8/`; see `docs/INSTALL.md` §1.)
 
 ## Run command
 
@@ -133,7 +134,8 @@ A self-contained AppImage for "download and run" (`qt/packaging/`): coral ring
 icon (SVG + PNGs), `.desktop`, CMake `install()` rules, and `build-appimage.sh`
 (builds → AppDir → bundles Qt + `libdev.so` → linuxdeploy + Qt plugin → AppImage).
 Ships the **xcb** platform (runs on KDE + GNOME via X11/XWayland); native Wayland
-is opt-in (`WITH_WAYLAND=1`). Targets modern glibc only.
+is opt-in (`WITH_WAYLAND=1`). (Since v0.3.2 it needs glibc 2.39 or newer, checked
+on Ubuntu 24.04 before release: `qt/packaging/README.md`.)
 
 **Prebuilt + validated:** `dist/OBSBOT_Tiny3_Control-x86_64.AppImage` (~41 MB).
 Verified in a clean environment: the full GUI loads headless (offscreen) from the

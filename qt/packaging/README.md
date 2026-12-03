@@ -75,6 +75,7 @@ Update (they state it as current fact):
 - `obsbot4linux` — the launcher's comment on the default folder
 - `qt/README.md` — the build section's default folder
 - `qt/tests/test-sdk-select.sh` — its expected messages, which name the January 2026 build as `ObsbotSdk.cmake`'s do
+- `docs/dev/OBSBOT_CLAUDE.md` — the build section's note on the default drop
 
 Use the name only as a sample (no change needed):
 - `qt/packaging/tests/test-appdir-lib.sh`
@@ -180,7 +181,10 @@ when it is installed and there is no terminal) and exit 127. Anything it cannot 
 falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.
 
 Tests: `ctest` runs `tests/test-glibc-ceiling.sh`, `tests/test-apprun.sh`,
-`tests/test-appdir-lib.sh` and `tests/test-floor-check.sh --unit`. The floor
+`tests/test-appdir-lib.sh` and `tests/test-floor-check.sh --unit`, and for the
+SDK choice `qt/tests/test-sdk-select.sh`, `tests/test-sdk-pin-refs.sh` (the
+checklist below) and `tests/test-sdk-pin-refs-cases.sh`; the last two report as
+skipped outside this project's git checkout. The floor
 check's own fixture tests (`tests/test-floor-check.sh --floor`, ctest
 `appimage_floor_loader`) need a floor: set `OBSBOT_FLOOR_ROOT`, otherwise ctest
 reports them as skipped.

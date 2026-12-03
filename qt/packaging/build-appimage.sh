@@ -44,6 +44,9 @@ fi
 SDK_ROOT=$(cd -- "$SDK_ROOT_REQ" && pwd)
 SDK_LIB="$SDK_ROOT/linux/x86_64-release"
 verify_approved_sdk "$SDK_LIB" "$APPROVED_SDK_SONAME" "$APPROVED_SDK_SHA256"
+# ...and the libdev.so the build links must be the same file (a drop can hold
+# a copy of the approved run-time file beside a different libdev.so).
+verify_approved_sdk "$SDK_LIB" libdev.so "$APPROVED_SDK_SHA256"
 
 BUILD="$QT_DIR/build-appimage"
 APPDIR="$QT_DIR/AppDir"
@@ -69,7 +72,7 @@ QT_BIN_DIR=$(dirname "$QMAKE_BIN")
 QT_LIB_DIR=$("$QMAKE_BIN" -query QT_INSTALL_LIBS 2>/dev/null || echo "$QT_BIN_DIR/../lib")
 export PATH="$QT_BIN_DIR:$TOOLS:$PATH"   # so qmlimportscanner + tools are found
 # linuxdeploy resolves ELF deps via LD_LIBRARY_PATH — Qt libs + the SDK must be here.
-export LD_LIBRARY_PATH="$QT_LIB_DIR:$SDK_LIB:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="$QT_LIB_DIR:$SDK_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"   # no empty entry (= the current folder)
 echo ">> using qmake: $QMAKE_BIN"
 echo ">> Qt libs:     $QT_LIB_DIR"
 

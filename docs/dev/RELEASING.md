@@ -43,7 +43,9 @@ This AppImage bundles OBSBOT's proprietary `libdev.so` SDK for out-of-the-box co
    (or `Refs #N` while acceptance is pending); push. Hardware testing happens
    before this step on a candidate build, or (as for v0.3.2) after it on the
    release build of step 2: Rex decides which, per release.
-2. Build from a clean checkout of the merged commit, with the floor check:
+2. Build from a clean checkout of the merged commit, with the floor check.
+   `sdk/` is not in git: first put the January SDK drop in
+   `sdk/old/libdev_v2.1.0_8/` (or point `OBSBOT_SDK_ROOT` at it), then run
    `OBSBOT_FLOOR_ROOT=<floor>/rootfs qt/packaging/build-appimage.sh`
    (the floor: `qt/packaging/floor/README.md`). Record the commit
    (`git rev-parse HEAD`, with `git status` clean) together with the AppImage's

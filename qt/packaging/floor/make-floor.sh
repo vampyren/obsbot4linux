@@ -31,7 +31,9 @@ DEBS=''; [ $# -eq 2 ] && DEBS=$(cd -- "$2" && pwd)
 
 if [ ! -f "$DEST/$IMAGE" ]; then
     echo ">> downloading $IMAGE"
-    curl -fsSL -o "$DEST/$IMAGE.part" "$IMAGE_URL" && mv "$DEST/$IMAGE.part" "$DEST/$IMAGE"
+    curl -fsSL -o "$DEST/$IMAGE.part" "$IMAGE_URL" ||
+        { echo "error: could not download $IMAGE_URL" >&2; exit 1; }
+    mv "$DEST/$IMAGE.part" "$DEST/$IMAGE"
 fi
 echo "$IMAGE_SHA256  $DEST/$IMAGE" | sha256sum -c --quiet - ||
     { echo "error: $DEST/$IMAGE is not the expected Ubuntu Base image" >&2; exit 1; }
