@@ -74,10 +74,10 @@ Update (they state it as current fact):
 - `docs/dev/RELEASING.md` — the build log line to expect
 - `obsbot4linux` — the launcher's comment on the default folder
 - `qt/README.md` — the build section's default folder
+- `qt/tests/test-sdk-select.sh` — its expected messages, which name the January 2026 build as `ObsbotSdk.cmake`'s do
 
 Use the name only as a sample (no change needed):
 - `qt/packaging/tests/test-appdir-lib.sh`
-- `qt/tests/test-sdk-select.sh` (its expected messages follow `ObsbotSdk.cmake`'s)
 
 Historical records (leave as written):
 - `docs/dev/SDK_REDROP_2026-05.md`

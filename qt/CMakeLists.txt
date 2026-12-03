@@ -73,6 +73,7 @@ target_include_directories(obsbot4linux PRIVATE ${SDK_INC})
 target_compile_options(obsbot4linux PRIVATE -Wall -Wextra)
 target_compile_definitions(obsbot4linux PRIVATE APP_VERSION="${PROJECT_VERSION}")
 
+obsbot_sdk_guard(obsbot4linux)    # re-checks the SDK on every build
 target_link_libraries(obsbot4linux PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
@@ -127,6 +128,9 @@ if(BUILD_TESTS)
     add_test(NAME sdk_pin_refs
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-sdk-pin-refs.sh)
     set_tests_properties(sdk_pin_refs PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    add_test(NAME sdk_pin_refs_cases
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-sdk-pin-refs-cases.sh)
+    set_tests_properties(sdk_pin_refs_cases PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     add_test(NAME appimage_floor_parse
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --unit)
     set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight appimage_appdir_lib

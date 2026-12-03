@@ -14,8 +14,47 @@
 # 2026 re-release in sdk/libdev_v2.1.0_8/) is used only when chosen explicitly
 # with -DSDK_ROOT=..., and the configure output then says it is not the
 # release SDK. See docs/dev/SDK_REDROP_2026-05.md §9 for the decision.
+#
+# The configure check is kept honest at build time: obsbot_sdk_guard(<target>)
+# makes every build of <target> first re-hash the SDK files and the pin (this
+# file run with cmake -P) and stop if anything differs from what the configure
+# checked. File dates play no part, so a drop copied over another with its
+# original dates is still caught.
+
+if(CMAKE_SCRIPT_MODE_FILE)
+    # Build-time guard: inputs are passed with -D by obsbot_sdk_guard().
+    file(STRINGS "${OBSBOT_SDK_PIN_FILE}" _pin REGEX "^APPROVED_SDK_SHA256=[0-9a-f]+$")
+    string(REGEX REPLACE "^APPROVED_SDK_SHA256=" "" _pin "${_pin}")
+    set(_sha "(missing)")
+    if(EXISTS "${OBSBOT_SDK_GUARD_LIB}/libdev.so")
+        file(SHA256 "${OBSBOT_SDK_GUARD_LIB}/libdev.so" _sha)
+    endif()
+    set(_loaded "(missing)")
+    if(EXISTS "${OBSBOT_SDK_GUARD_LIB}/${OBSBOT_SDK_GUARD_SONAME}")
+        file(SHA256 "${OBSBOT_SDK_GUARD_LIB}/${OBSBOT_SDK_GUARD_SONAME}" _loaded)
+    endif()
+    if(NOT _pin STREQUAL OBSBOT_SDK_GUARD_PIN OR NOT _sha STREQUAL OBSBOT_SDK_GUARD_SHA
+       OR NOT _loaded STREQUAL OBSBOT_SDK_GUARD_LOADED)
+        message(FATAL_ERROR
+            "The OBSBOT SDK in ${OBSBOT_SDK_GUARD_LIB}, or the approved checksum, changed "
+            "since this build folder was configured, so the configure check no longer holds.\n"
+            "  libdev.so sha256 ${OBSBOT_SDK_GUARD_SHA} -> ${_sha}\n"
+            "  ${OBSBOT_SDK_GUARD_SONAME} sha256 ${OBSBOT_SDK_GUARD_LOADED} -> ${_loaded}\n"
+            "  approved sha256 ${OBSBOT_SDK_GUARD_PIN} -> ${_pin}\n"
+            "Configure again (cmake -S qt -B <build folder>) to check the SDK now in place.")
+    endif()
+    return()
+endif()
+set(_obsbot_sdk_module "${CMAKE_CURRENT_LIST_FILE}")
 
 set(_obsbot_sdk_help "OBSBOT SDK root (contains include/ and linux/x86_64-release/). Default: the January 2026 drop the releases ship")
+# A relative -DSDK_ROOT is read against this source folder (qt/), whatever its
+# type. (Left to set(CACHE PATH), an untyped one would be read against the
+# folder cmake was started from, a typed one against qt/.)
+if(DEFINED CACHE{SDK_ROOT} AND NOT IS_ABSOLUTE "$CACHE{SDK_ROOT}" AND NOT "$CACHE{SDK_ROOT}" STREQUAL "")
+    get_filename_component(_obsbot_given "$CACHE{SDK_ROOT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(SDK_ROOT "${_obsbot_given}" CACHE PATH "${_obsbot_sdk_help}" FORCE)
+endif()
 set(SDK_ROOT "${OBSBOT_SDK_DEFAULT_ROOT}" CACHE PATH "${_obsbot_sdk_help}")
 # One absolute path for CMake and the launcher alike (a relative value would
 # otherwise be read against qt/ here and against the repo root there).
@@ -77,3 +116,20 @@ else()
         "If you did not choose it, reconfigure with -DSDK_ROOT=${_obsbot_default} or delete "
         "the build folder.")
 endif()
+
+# obsbot_sdk_guard(<target>): every build of <target> first confirms that the
+# SDK files and the pin are still the ones this configure checked.
+function(obsbot_sdk_guard target)
+    add_custom_target(${target}_sdk_guard ALL
+        COMMAND "${CMAKE_COMMAND}"
+            "-DOBSBOT_SDK_PIN_FILE=${OBSBOT_SDK_PIN_FILE}"
+            "-DOBSBOT_SDK_GUARD_LIB=${SDK_LIB}"
+            "-DOBSBOT_SDK_GUARD_SONAME=${_obsbot_soname}"
+            "-DOBSBOT_SDK_GUARD_PIN=${_obsbot_pin}"
+            "-DOBSBOT_SDK_GUARD_SHA=${_obsbot_sha}"
+            "-DOBSBOT_SDK_GUARD_LOADED=${_obsbot_loaded_sha}"
+            -P "${_obsbot_sdk_module}"
+        COMMENT "Checking the OBSBOT SDK is the one configured"
+        VERBATIM)
+    add_dependencies(${target} ${target}_sdk_guard)
+endfunction()

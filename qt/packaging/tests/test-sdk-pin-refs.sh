@@ -11,8 +11,11 @@ export LC_ALL=C                          # one sort order for sort and comm
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/../../.." && pwd)
-command -v git >/dev/null && git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
-    { echo "SKIP: not a git checkout"; exit 77; }
+# Skip outside this project's own checkout (an unpacked archive, even one
+# inside some other git checkout): the build script must be tracked here.
+command -v git >/dev/null &&
+    git -C "$REPO" ls-files --error-unmatch qt/packaging/build-appimage.sh >/dev/null 2>&1 ||
+    { echo "SKIP: not this project's git checkout"; exit 77; }
 BUILD="$REPO/qt/packaging/build-appimage.sh"
 CHECK="$REPO/qt/packaging/floor-check.sh"
 DOC="$REPO/qt/packaging/README.md"
@@ -30,7 +33,16 @@ done
 # The folder's top part, as the docs name it.
 folder_top=${folder%%/libdev*}/
 
-found=$(cd "$REPO" && git ls-files -z | xargs -0 grep -l -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "$folder_top" 2>/dev/null | sort)
+# Search every tracked file that exists (a file deleted in the working tree
+# names nothing). Any file that cannot be read fails the test: a silent gap in
+# the search would let an unlisted mention pass.
+mapfile -d '' files < <(cd "$REPO" && git ls-files -z) || { echo "error: cannot list the tracked files" >&2; exit 2; }
+present=(); for f in "${files[@]}"; do [ -e "$REPO/$f" ] && present+=("$f"); done
+[ ${#present[@]} -gt 10 ] || { echo "error: only ${#present[@]} tracked files found in $REPO" >&2; exit 2; }
+errs=$(mktemp); trap 'rm -f -- "$errs"' EXIT
+found=$(cd "$REPO" && printf '%s\0' "${present[@]}" |
+    xargs -0 grep -l -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "$folder_top" -- 2>"$errs" | sort)
+[ ! -s "$errs" ] || { echo "error: could not search every tracked file:" >&2; cat "$errs" >&2; exit 2; }
 listed=$(sed -n '/<!-- sdk-pin-refs:start -->/,/<!-- sdk-pin-refs:end -->/p' "$DOC" | grep -o '^- `[^`]*`' | sed 's/^- `//; s/`$//' | sort -u)
 [ -n "$listed" ] || { echo "error: no checklist between the sdk-pin-refs markers in $DOC" >&2; exit 2; }
 
