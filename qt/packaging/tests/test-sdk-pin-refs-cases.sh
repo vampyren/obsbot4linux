@@ -8,7 +8,10 @@ set -uo pipefail
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 CHECKER="$HERE/test-sdk-pin-refs.sh"
 command -v git >/dev/null || { echo "SKIP: git not found"; exit 77; }
-# The test repositories ignore the user's git settings (signing, hooks).
+# The test repositories ignore the user's git settings (signing, hooks), and
+# inherited repository settings (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...)
+# can never point a commit here at the caller's repository.
+unset $(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 T=$(mktemp -d)
 trap 'chmod -R u+rwx -- "$T" 2>/dev/null; rm -rf -- "$T"' EXIT
@@ -78,6 +81,23 @@ run "$P"
 git -C "$P" rm -q docs/current-sdk && git -C "$P" -c user.name=t -c user.email=t@t commit -qm unlink
 run "$P"
 [ $rc -eq 0 ] && ok "...and passes again once the link is gone" || bad "after removing the link" "rc=$rc $out"
+
+if [ "$(id -u)" -ne 0 ]; then
+    mkdir -p "$P/docs/locked"; echo "names abcdef01" > "$P/docs/locked/note.txt"
+    git -C "$P" add docs/locked/note.txt && git -C "$P" -c user.name=t -c user.email=t@t commit -qm locked
+    chmod 000 "$P/docs/locked"
+    run "$P"
+    [ $rc -eq 2 ] && [[ $out == *"cannot be entered"* ]] &&
+        ok "a file in a folder that cannot be entered stops the check" || bad "locked folder" "rc=$rc $out"
+    chmod 755 "$P/docs/locked"
+else
+    ok "a file in a folder that cannot be entered stops the check (skipped as root)"
+fi
+
+cp "$P/.git/index" "$T/index.bak"; printf 'broken' > "$P/.git/index"
+run "$P"
+[ $rc -eq 2 ] && ok "a broken git index is an error, not a skip" || bad "broken index" "rc=$rc $out"
+cp "$T/index.bak" "$P/.git/index"
 
 O="$T/other"; mkdir -p "$O/unpacked"; git -C "$O" init -q
 make_project "$O/unpacked"

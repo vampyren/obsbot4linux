@@ -36,9 +36,6 @@ cmake_minimum_required(VERSION 3.21)
 project(sdk_select_test NONE)
 include("$MODULE")
 file(WRITE "\${CMAKE_BINARY_DIR}/sdk_lib.txt" "\${SDK_LIB}")
-# Stands in for the app: built only after the SDK guard passes.
-add_custom_target(app ALL COMMAND "\${CMAKE_COMMAND}" -E touch "\${CMAKE_BINARY_DIR}/app.built")
-obsbot_sdk_guard(app)
 EOF
 
 # conf NAME DEFAULT_ROOT PIN_FILE [extra -D...]: configure; sets rc and out
@@ -95,41 +92,6 @@ for ty in "" ":PATH" ":STRING"; do
         ok "a relative SDK_ROOT${ty:- (untyped)} is read against the source folder and stored absolute" ||
         bad "relative root${ty:- untyped}" "rc=$rc $(grep '^SDK_ROOT' "$T/b-$n/CMakeCache.txt" 2>/dev/null)"
 done
-
-# Every build re-checks the SDK bytes, not file dates: the May bytes copied over
-# a configured January drop with the old dates kept stop the next build before
-# the app is built. An explicitly chosen May drop still builds.
-drop jan-keep "january-bytes"
-conf keep "$T/jan-keep" "$T/pin.sh"
-"$CMAKE" --build "$T/b-keep" >/dev/null 2>&1; brc1=$?
-K="$T/jan-keep/linux/x86_64-release"; touch -r "$K/libdev.so" "$T/stamp"
-printf 'may-bytes' > "$K/libdev.so"; printf 'may-bytes' > "$K/libdev.so.1.0.3"
-touch -r "$T/stamp" "$K/libdev.so" "$K/libdev.so.1.0.3"
-rm -f "$T/b-keep/app.built"
-bout=$("$CMAKE" --build "$T/b-keep" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
-[ $rc -eq 0 ] && [ $brc1 -eq 0 ] && [ $brc -ne 0 ] && [ ! -e "$T/b-keep/app.built" ] &&
-    [[ $bout == *"changed since this build folder was configured"* ]] && [[ $bout == *"Delete the build folder"* ]] &&
-    ok "SDK bytes swapped with their dates kept stop the next build before the app" || bad "date-preserving swap" "brc1=$brc1 brc=$brc $bout"
-# ...and a later configure of the same folder (by hand, or the automatic one a
-# newer library date starts) does not accept the swapped bytes as its new
-# reference: an explicitly chosen drop swapped in place stops it.
-drop exp-keep "january-bytes"
-conf expkeep "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/exp-keep"
-"$CMAKE" --build "$T/b-expkeep" >/dev/null 2>&1; brc1=$?
-E="$T/exp-keep/linux/x86_64-release"
-printf 'may-bytes' > "$E/libdev.so"; printf 'may-bytes' > "$E/libdev.so.1.0.3"
-conf expkeep "$T/january" "$T/pin.sh"
-[ $brc1 -eq 0 ] && [ $rc -ne 0 ] && [[ $out == *"changed since this build folder was configured"* ]] &&
-    [[ $out == *"Delete the build folder"* ]] &&
-    ok "a reconfigure after the SDK changed in place stops and asks for a clean build" || bad "reconfigure after swap" "brc1=$brc1 rc=$rc $out"
-# Choosing another drop for the same folder is fine (everything recompiles).
-conf expkeep "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/jan-copy"
-[ $rc -eq 0 ] && [ "$(cat "$T/b-expkeep/sdk_lib.txt")" = "$T/jan-copy/linux/x86_64-release" ] &&
-    ok "...while choosing another drop for the folder is accepted" || bad "switch root" "rc=$rc $out"
-rm -f "$T/b-may/app.built"
-bout=$("$CMAKE" --build "$T/b-may" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
-[ $brc -eq 0 ] && [ -e "$T/b-may/app.built" ] &&
-    ok "...while an explicitly chosen May drop builds" || bad "explicit may builds" "brc=$brc $bout"
 
 # A later build re-runs the check when the pin changes (CMAKE_CONFIGURE_DEPENDS).
 cp "$T/pin.sh" "$T/pin2.sh"

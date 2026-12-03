@@ -10,12 +10,17 @@ set -uo pipefail
 export LC_ALL=C                          # one sort order for sort and comm
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO=$(CDPATH= cd -- "$HERE/../../.." && pwd)
-# Skip outside this project's own checkout (an unpacked archive, even one
-# inside some other git checkout): the build script must be tracked here.
-command -v git >/dev/null &&
-    git -C "$REPO" ls-files --error-unmatch qt/packaging/build-appimage.sh >/dev/null 2>&1 ||
+REPO=$(CDPATH= cd -- "$HERE/../../.." && pwd -P)
+command -v git >/dev/null || { echo "SKIP: git not found"; exit 77; }
+# Look only at the checkout this file is in, never one named by inherited git
+# settings (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ... from a hook or a shell).
+unset $(git rev-parse --local-env-vars)
+# Skip when this is not a git checkout of its own (an unpacked archive, even one
+# inside some other checkout); a broken checkout is an error, not a skip.
+top=$(git -C "$REPO" rev-parse --show-toplevel 2>/dev/null) && [ "$top" = "$REPO" ] ||
     { echo "SKIP: not this project's git checkout"; exit 77; }
+git -C "$REPO" ls-files --error-unmatch qt/packaging/build-appimage.sh >/dev/null ||
+    { echo "error: git cannot list qt/packaging/build-appimage.sh in $REPO" >&2; exit 2; }
 BUILD="$REPO/qt/packaging/build-appimage.sh"
 CHECK="$REPO/qt/packaging/floor-check.sh"
 DOC="$REPO/qt/packaging/README.md"
@@ -44,8 +49,18 @@ mapfile -d '' files < "$list"
 present=(); links=()
 for f in "${files[@]}"; do
     if [ -L "$REPO/$f" ]; then
-        readlink -- "$REPO/$f" | grep -q -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "${folder_top%/}" && links+=("$f")
+        t=$(readlink -- "$REPO/$f")
+        case $t in
+            *"$soname"*|*"${sha:0:8}"*|*"$runpath"*|*"$folder_top"*|*"${folder_top%/}") links+=("$f") ;;
+        esac
     elif [ -e "$REPO/$f" ]; then present+=("$f")
+    else
+        # Missing: deleted in the working tree, unless a folder on its way
+        # cannot be entered (then it is unreadable, not gone).
+        d=$(dirname -- "$REPO/$f")
+        while [ ! -e "$d" ]; do d=$(dirname -- "$d"); done
+        [ -d "$d" ] && [ -x "$d" ] ||
+            { echo "error: cannot check $f (folder $d cannot be entered)" >&2; exit 2; }
     fi
 done
 [ ${#present[@]} -gt 10 ] || { echo "error: only ${#present[@]} tracked files found in $REPO" >&2; exit 2; }

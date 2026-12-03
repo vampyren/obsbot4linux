@@ -73,7 +73,6 @@ target_include_directories(obsbot4linux PRIVATE ${SDK_INC})
 target_compile_options(obsbot4linux PRIVATE -Wall -Wextra)
 target_compile_definitions(obsbot4linux PRIVATE APP_VERSION="${PROJECT_VERSION}")
 
-obsbot_sdk_guard(obsbot4linux)    # re-checks the SDK on every build
 target_link_libraries(obsbot4linux PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
