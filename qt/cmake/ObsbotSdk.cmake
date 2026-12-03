@@ -15,8 +15,15 @@
 # with -DSDK_ROOT=..., and the configure output then says it is not the
 # release SDK. See docs/dev/SDK_REDROP_2026-05.md §9 for the decision.
 
-set(SDK_ROOT "${OBSBOT_SDK_DEFAULT_ROOT}" CACHE PATH
-    "OBSBOT SDK root (contains include/ and linux/x86_64-release/). Default: the January 2026 drop the releases ship")
+set(_obsbot_sdk_help "OBSBOT SDK root (contains include/ and linux/x86_64-release/). Default: the January 2026 drop the releases ship")
+set(SDK_ROOT "${OBSBOT_SDK_DEFAULT_ROOT}" CACHE PATH "${_obsbot_sdk_help}")
+# One absolute path for CMake and the launcher alike (a relative value would
+# otherwise be read against qt/ here and against the repo root there).
+get_filename_component(_obsbot_root "${SDK_ROOT}" ABSOLUTE)
+get_filename_component(_obsbot_default "${OBSBOT_SDK_DEFAULT_ROOT}" ABSOLUTE)
+if(NOT SDK_ROOT STREQUAL _obsbot_root)
+    set(SDK_ROOT "${_obsbot_root}" CACHE PATH "${_obsbot_sdk_help}" FORCE)
+endif()
 set(SDK_INC "${SDK_ROOT}/include")
 set(SDK_LIB "${SDK_ROOT}/linux/x86_64-release")
 
@@ -32,9 +39,6 @@ if(NOT _obsbot_pin MATCHES "^[0-9a-f]+$" OR NOT _obsbot_pin_len EQUAL 64)
     message(FATAL_ERROR "Cannot read the approved SDK checksum (APPROVED_SDK_SHA256=<64 hex digits>) from ${OBSBOT_SDK_PIN_FILE}.")
 endif()
 
-get_filename_component(_obsbot_root "${SDK_ROOT}" ABSOLUTE)
-get_filename_component(_obsbot_default "${OBSBOT_SDK_DEFAULT_ROOT}" ABSOLUTE)
-
 if(NOT EXISTS "${SDK_LIB}/libdev.so")
     if(_obsbot_root STREQUAL _obsbot_default)
         message(FATAL_ERROR
@@ -47,13 +51,13 @@ if(NOT EXISTS "${SDK_LIB}/libdev.so")
     message(FATAL_ERROR "libdev.so not found at ${SDK_LIB} (SDK_ROOT=${SDK_ROOT}).")
 endif()
 
-# Re-run this check when the pin or the SDK's files change.
+# Re-run this check when the pin or the SDK's files change (a dependency on a
+# file that does not exist yet re-runs it once the file appears).
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${OBSBOT_SDK_PIN_FILE}" "${SDK_LIB}/libdev.so")
+    "${OBSBOT_SDK_PIN_FILE}" "${SDK_LIB}/libdev.so" "${SDK_LIB}/${_obsbot_soname}")
 file(SHA256 "${SDK_LIB}/libdev.so" _obsbot_sha)
-set(_obsbot_loaded_sha "")
+set(_obsbot_loaded_sha "(missing)")
 if(EXISTS "${SDK_LIB}/${_obsbot_soname}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SDK_LIB}/${_obsbot_soname}")
     file(SHA256 "${SDK_LIB}/${_obsbot_soname}" _obsbot_loaded_sha)
 endif()
 if(_obsbot_loaded_sha STREQUAL _obsbot_pin AND _obsbot_sha STREQUAL _obsbot_pin)
@@ -68,7 +72,8 @@ elseif(_obsbot_root STREQUAL _obsbot_default)
 else()
     message(WARNING
         "OBSBOT SDK at ${_obsbot_root} is not the January 2026 build the releases ship "
-        "(libdev.so sha256 ${_obsbot_sha}). That is fine for a deliberate developer build. "
+        "(libdev.so sha256 ${_obsbot_sha}, ${_obsbot_soname} sha256 ${_obsbot_loaded_sha}). "
+        "That is fine for a deliberate developer build. "
         "If you did not choose it, reconfigure with -DSDK_ROOT=${_obsbot_default} or delete "
         "the build folder.")
 endif()

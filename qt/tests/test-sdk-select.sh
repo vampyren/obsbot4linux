@@ -27,6 +27,7 @@ drop january "january-bytes"
 drop may "may-bytes"
 drop jan-copy "january-bytes"
 drop mixed "january-bytes" "other-bytes"
+drop norun "january-bytes"; rm "$T/norun/linux/x86_64-release/libdev.so.1.0.3"
 PIN_SHA=$(printf '%s' january-bytes | sha256sum | cut -d' ' -f1)
 printf '#!/bin/sh\nAPPROVED_SDK_SONAME=libdev.so.1.0.3\nAPPROVED_SDK_SHA256=%s\n' "$PIN_SHA" > "$T/pin.sh"
 mkdir -p "$T/proj"
@@ -73,15 +74,34 @@ conf mixeddef "$T/mixed" "$T/pin.sh"
     ok "a pinned libdev.so with another run-time file (libdev.so.1.0.3) is not the January build" || bad "mixed at default" "rc=$rc $out"
 conf mixedexp "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/mixed"
 [ $rc -eq 0 ] && [[ $out == *"is not the January 2026 build the releases ship"* ]] &&
-    ok "...and chosen explicitly, it gets the warning" || bad "mixed explicit" "rc=$rc $out"
+    [[ $out == *"libdev.so.1.0.3 sha256 $(printf other-bytes | sha256sum | cut -d' ' -f1)"* ]] &&
+    ok "...and chosen explicitly, it gets the warning naming both checksums" || bad "mixed explicit" "rc=$rc $out"
+conf norun "$T/norun" "$T/pin.sh"
+[ $rc -ne 0 ] && [[ $out == *"does not hold the January 2026 build"* ]] && [[ $out == *"libdev.so.1.0.3 sha256 (missing)"* ]] &&
+    ok "a default drop without its run-time file stops the configure, saying it is missing" || bad "no run-time file" "rc=$rc $out"
+
+# A relative SDK_ROOT of any type becomes one absolute path, resolved against
+# the source folder, in CMake and in the cache the launcher reads.
+conf relative "$T/january" "$T/pin.sh" -DSDK_ROOT:STRING=../jan-copy
+[ $rc -eq 0 ] && [ "$(cat "$T/b-relative/sdk_lib.txt")" = "$T/jan-copy/linux/x86_64-release" ] &&
+    grep -qx "SDK_ROOT:PATH=$T/jan-copy" "$T/b-relative/CMakeCache.txt" &&
+    ok "a relative SDK_ROOT is stored as an absolute path" || bad "relative root" "rc=$rc $(grep '^SDK_ROOT' "$T/b-relative/CMakeCache.txt")"
 
 # A later build re-runs the check when the pin changes (CMAKE_CONFIGURE_DEPENDS).
 cp "$T/pin.sh" "$T/pin2.sh"
 conf rerun "$T/january" "$T/pin2.sh"
 printf '#!/bin/sh\nAPPROVED_SDK_SONAME=libdev.so.1.0.3\nAPPROVED_SDK_SHA256=%s\n' "$(printf x | sha256sum | cut -d' ' -f1)" > "$T/pin2.sh"
+touch -d '+5 seconds' "$T/pin2.sh"     # newer than the configure, whatever the clock's granularity
 bout=$("$CMAKE" --build "$T/b-rerun" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
 [ $rc -eq 0 ] && [ $brc -ne 0 ] && [[ $bout == *"does not hold the January 2026 build"* ]] &&
     ok "a changed pin makes the next build re-run the check" || bad "rerun on pin change" "rc=$rc brc=$brc $bout"
+drop jan-swap "january-bytes"
+conf swap "$T/jan-swap" "$T/pin.sh"
+printf 'may-bytes' > "$T/jan-swap/linux/x86_64-release/libdev.so.1.0.3"
+touch -d '+5 seconds' "$T/jan-swap/linux/x86_64-release/libdev.so.1.0.3"
+bout=$("$CMAKE" --build "$T/b-swap" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
+[ $rc -eq 0 ] && [ $brc -ne 0 ] && [[ $bout == *"does not hold the January 2026 build"* ]] &&
+    ok "...and so does a changed SDK file" || bad "rerun on SDK change" "rc=$rc brc=$brc $bout"
 
 conf missingother "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/nowhere"
 [ $rc -ne 0 ] && [[ $out == *"libdev.so not found at $T/nowhere/linux/x86_64-release"* ]] &&

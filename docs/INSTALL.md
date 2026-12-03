@@ -38,9 +38,12 @@ The configure step names the SDK it uses: `OBSBOT SDK: the January 2026 build
 the releases ship`, or a warning that the chosen drop is not that build. Without
 the January drop in its place and without `-DSDK_ROOT`, it stops and says where
 the drop is expected. Before v0.3.2 a source build used
-`sdk/libdev_v2.1.0_8/` (since 2026-05 the May drop); an existing build folder
-switches to the January drop at its next configure, and stops there if that
-drop is missing, until it is in place or `-DSDK_ROOT` selects another.
+`sdk/libdev_v2.1.0_8/` (since 2026-05 the May drop); a build folder from
+v0.3.1 or earlier switches to the January drop at its next configure, and stops
+there if that drop is missing, until it is in place or `-DSDK_ROOT` selects
+another. A folder configured with `-DSDK_ROOT` (or from a pre-release v0.3.2
+branch) keeps the drop it remembers, with the warning when that is not the
+January build; delete the folder to return to the default.
 
 The `sdk/` folder is git-ignored, so it never gets committed or published.
 
