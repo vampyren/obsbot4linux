@@ -1,29 +1,62 @@
 #!/usr/bin/env bash
 # Build a self-contained AppImage of the OBSBOT4Linux app.
 #
-# Targets MODERN Linux (recent glibc) — no old-distro compatibility shims. The
-# resulting AppImage bundles Qt 6, the QML runtime, the platform plugins, and the
-# OBSBOT SDK (libdev.so), so end users just download it, `chmod +x`, and run.
+# Minimum supported host: glibc 2.39 (GLIBC_CEILING below) — the build FAILS if
+# any bundled file needs newer. The AppImage bundles Qt 6, the QML runtime, the
+# platform plugins and the OBSBOT SDK (libdev.so); GLib, the PulseAudio client
+# and the GPU/X11 stack come from the user's system. AppRun pre-checks those at
+# startup (offline) and explains anything missing.
 #
 # Usage:
-#   qt/packaging/build-appimage.sh
+#   qt/packaging/build-appimage.sh          # approved SDK (see APPROVED_SDK_* below)
 #
 # Qt discovery: uses `qmake`/`qmake6` from PATH by default. To build against a
 # non-PATH Qt (e.g. the sandbox aqt install), set QMAKE and CMAKE_PREFIX_PATH:
 #   QMAKE=/path/to/Qt/6.x/gcc_64/bin/qmake \
 #   CMAKE_PREFIX_PATH=/path/to/Qt/6.x/gcc_64 qt/packaging/build-appimage.sh
 set -euo pipefail
+unset CDPATH                            # cd must not print or search: paths below are captured
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)   # qt/packaging
+# shellcheck source=appdir-lib.sh
+. "$HERE/appdir-lib.sh"
 QT_DIR=$(cd -- "$HERE/.." && pwd)                   # qt/
 REPO=$(cd -- "$QT_DIR/.." && pwd)                   # repo root
-SDK_LIB="$REPO/sdk/libdev_v2.1.0_8/linux/x86_64-release"
+DIST="$REPO/dist"
+OUT="$DIST/OBSBOT4Linux-x86_64.AppImage"
+# The AppImage keeps the name UNCHECKED until the floor check passes.
+UNCHECKED="$DIST/OBSBOT4Linux-x86_64-UNCHECKED.AppImage"
+# A build that stops early must not leave an older file under the release name.
+rm -f "$OUT" "$UNCHECKED"
+# --- the approved OBSBOT SDK ---------------------------------------------------
+# Release builds ship ONLY this exact SDK library. Decision 2026-09-06: stay on
+# the January 2026 build (docs/dev/SDK_REDROP_2026-05.md §9). Its drop lives in
+# sdk/old/ because sdk/libdev_v2.1.0_8/ now holds the May re-release. The build
+# FAILS if the file is missing, its bytes differ, or the binary links anything
+# else. Adopting another SDK is deliberate: follow the checklist "Adopting
+# another OBSBOT SDK" in qt/packaging/README.md (tests/test-sdk-pin-refs.sh
+# keeps it complete).
+APPROVED_SDK_SONAME=libdev.so.1.0.3
+APPROVED_SDK_SHA256=8c8bc23559e21cd5dad8335b193bf9380ca9496c8a07e171cc255b43f3984b95
+# Where that drop is found. OBSBOT_SDK_ROOT can point elsewhere (another
+# checkout's copy, say), but the file there must still be the approved one.
+SDK_ROOT_DEFAULT="$REPO/sdk/old/libdev_v2.1.0_8"
+SDK_ROOT_REQ=${OBSBOT_SDK_ROOT:-$SDK_ROOT_DEFAULT}
+if [ ! -d "$SDK_ROOT_REQ" ]; then
+    echo "error: OBSBOT SDK drop not found at $SDK_ROOT_REQ" >&2
+    echo "       (the approved January build is expected in sdk/old/; see docs/dev/SDK_REDROP_2026-05.md §9)" >&2
+    exit 1
+fi
+SDK_ROOT=$(cd -- "$SDK_ROOT_REQ" && pwd)
+SDK_LIB="$SDK_ROOT/linux/x86_64-release"
+verify_approved_sdk "$SDK_LIB" "$APPROVED_SDK_SONAME" "$APPROVED_SDK_SHA256"
+# ...and the libdev.so the build links must be the same file (a drop can hold
+# a copy of the approved run-time file beside a different libdev.so).
+verify_approved_sdk "$SDK_LIB" libdev.so "$APPROVED_SDK_SHA256"
 
 BUILD="$QT_DIR/build-appimage"
 APPDIR="$QT_DIR/AppDir"
 TOOLS="$HERE/tools"
-DIST="$REPO/dist"
-OUT="$DIST/OBSBOT4Linux-x86_64.AppImage"
 mkdir -p "$DIST"
 
 mkdir -p "$TOOLS"
@@ -43,7 +76,7 @@ QT_BIN_DIR=$(dirname "$QMAKE_BIN")
 QT_LIB_DIR=$("$QMAKE_BIN" -query QT_INSTALL_LIBS 2>/dev/null || echo "$QT_BIN_DIR/../lib")
 export PATH="$QT_BIN_DIR:$TOOLS:$PATH"   # so qmlimportscanner + tools are found
 # linuxdeploy resolves ELF deps via LD_LIBRARY_PATH — Qt libs + the SDK must be here.
-export LD_LIBRARY_PATH="$QT_LIB_DIR:$SDK_LIB:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="$QT_LIB_DIR:$SDK_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"   # no empty entry (= the current folder)
 echo ">> using qmake: $QMAKE_BIN"
 echo ">> Qt libs:     $QT_LIB_DIR"
 
@@ -64,14 +97,19 @@ ln -sf appimagetool-x86_64.AppImage "$TOOLS/appimagetool"
 
 # --- configure + build + install into AppDir --------------------------------
 rm -rf "$BUILD" "$APPDIR"
-cmake -S "$QT_DIR" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF
+echo ">> OBSBOT SDK:  $SDK_ROOT"
+cmake -S "$QT_DIR" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF \
+      -DSDK_ROOT="$SDK_ROOT"
 cmake --build "$BUILD" -j
 DESTDIR="$APPDIR" cmake --install "$BUILD" --prefix /usr
 
-# --- bundle the OBSBOT SDK (.so + SONAME symlink) ---------------------------
-mkdir -p "$APPDIR/usr/lib"
-cp -av "$SDK_LIB/libdev.so.1.0.3" "$APPDIR/usr/lib/"
-ln -sf libdev.so.1.0.3 "$APPDIR/usr/lib/libdev.so.1"
+# --- bundle the OBSBOT SDK: exactly the library the binary links ------------
+SDK_SONAME=$(bundle_sdk "$APPDIR" "$SDK_LIB")
+if [ "$SDK_SONAME" != "$APPROVED_SDK_SONAME" ]; then
+    echo "error: the binary links $SDK_SONAME, not the approved $APPROVED_SDK_SONAME" >&2
+    exit 1
+fi
+echo ">> SDK library: $SDK_SONAME (approved, sha256 ${APPROVED_SDK_SHA256:0:16}…)"
 
 # --- Qt plugin config: scan our QML so the right modules are bundled --------
 export QML_SOURCES_PATHS="$QT_DIR/qml"
@@ -138,11 +176,55 @@ rm -f "$APPDIR"/usr/lib/libxcb*.so*        "$APPDIR"/usr/lib/libX11*.so* \
       "$APPDIR"/usr/lib/libEGL*.so*        "$APPDIR"/usr/lib/libgbm*.so* \
       "$APPDIR"/usr/lib/libdrm*.so*        "$APPDIR"/usr/lib/libglapi*.so* 2>/dev/null || true
 
-# NOTE: platform steering (force xcb under a wayland session) is done inside the
-# app binary, gated on $APPDIR/$APPIMAGE — see main.cpp. No AppRun hook needed.
+# GLib and the PulseAudio client come from the user's system (issue #15; the
+# reasons are in appdir-lib.sh), then whatever only they pulled in goes too.
+echo ">> using host GLib + PulseAudio client: removing the bundled copies"
+remove_host_provided "$APPDIR"
+prune_orphans "$APPDIR"
+# Whether what remains works with the oldest supported host's GLib and
+# PulseAudio is proven at the end, by the floor check.
+
+# Exactly one OBSBOT SDK library may ship, and it must be the one the binary links.
+assert_single_sdk "$APPDIR" "$SDK_SONAME"
+
+# --- runtime ceilings: oldest host this AppImage supports --------------------
+# Every bundled ELF must run on glibc $GLIBC_CEILING and on the C++ runtime of the
+# same reference distro (Ubuntu 24.04 / Mint 22: GCC 14's libstdc++ / libgcc_s),
+# since libstdc++ and libgcc_s come from the user's system. The build FAILS,
+# naming each offending file and the version it needs, if anything requires
+# newer. Raise these only as a deliberate support decision.
+GLIBC_CEILING=2.39
+CXX_CEILINGS=(--ceiling GLIBCXX=3.4.33 --ceiling CXXABI=1.3.15 --ceiling GCC=14.0.0)
+GLIBC_REQUIRED=$("$HERE/check-glibc-ceiling.sh" "$APPDIR" "$GLIBC_CEILING" --print-max "${CXX_CEILINGS[@]}") ||
+    { echo "error: bundled payload exceeds the runtime ceilings (see above) — build stopped" >&2; exit 1; }
+
+# --- AppRun: offline compatibility pre-check, then exec the app --------------
+# Replaces linuxdeploy's AppRun symlink (refused if linuxdeploy added hooks).
+# Platform steering (force xcb under a Wayland session) stays inside the binary —
+# see main.cpp.
+check_no_apprun_hooks "$APPDIR"
+install_apprun "$APPDIR" "$HERE/AppRun" "$GLIBC_REQUIRED"
+echo ">> AppRun installed (gate: glibc >= $GLIBC_REQUIRED)"
 
 # --- build the AppImage from the pruned AppDir ------------------------------
-rm -f "$OUT"
-ARCH=x86_64 "$TOOLS/appimagetool" "$APPDIR" "$OUT"
-chmod +x "$OUT"
-echo ">> done: $OUT"
+ARCH=x86_64 "$TOOLS/appimagetool" "$APPDIR" "$UNCHECKED"
+chmod +x "$UNCHECKED"
+
+# --- floor check: the finished AppImage on the oldest supported system -------
+# Ubuntu $GLIBC_CEILING-era system (Ubuntu 24.04): its own loader must load the
+# executable and every plugin, and the app must open its window there
+# (floor-check.sh; how to make the floor: floor/README.md).
+if [ -n "${OBSBOT_FLOOR_ROOT:-}" ]; then
+    "$HERE/floor-check.sh" "$OBSBOT_FLOOR_ROOT" "$GLIBC_CEILING" "$UNCHECKED" ||
+        { echo "error: floor check failed — $UNCHECKED is not releasable" >&2; exit 1; }
+    mv -f "$UNCHECKED" "$OUT"
+    echo ">> done: $OUT"
+elif [ "${OBSBOT_SKIP_FLOOR_CHECK:-}" = 1 ]; then
+    echo ">> WARNING: floor check skipped (OBSBOT_SKIP_FLOOR_CHECK=1)."
+    echo ">> done: $UNCHECKED — a development build, NOT for release"
+else
+    echo "error: OBSBOT_FLOOR_ROOT is not set: the floor check cannot run (qt/packaging/floor/README.md)." >&2
+    echo "       For a development build, set OBSBOT_SKIP_FLOOR_CHECK=1 instead." >&2
+    echo "       Built, unchecked: $UNCHECKED" >&2
+    exit 1
+fi

@@ -1,0 +1,36 @@
+# Packages added to Ubuntu Base 24.04 to make the floor system for floor-check.sh.
+# One per line; '#' starts a comment. --no-install-recommends.
+# Libraries the AppImage expects from the user's system:
+libglib2.0-0t64
+libpulse0
+libfontconfig1
+libfreetype6
+libdbus-1-3
+# X11 / xcb stack for Qt's xcb platform plugin:
+libx11-xcb1
+libxcb-cursor0
+libxcb-icccm4
+libxcb-image0
+libxcb-keysyms1
+libxcb-randr0
+libxcb-render-util0
+libxcb-shape0
+libxcb-sync1
+libxcb-xfixes0
+libxcb-xinerama0
+libxcb-xkb1
+libxkbcommon0
+libxkbcommon-x11-0
+libsm6
+libice6
+# OpenGL (Mesa, software rendering on the virtual display):
+libgl1
+libegl1
+libglx0
+libopengl0
+# The launch test: virtual display, window lookup, a font:
+xvfb
+xauth
+x11-utils
+fonts-dejavu-core
+procps

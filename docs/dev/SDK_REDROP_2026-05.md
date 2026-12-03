@@ -282,10 +282,14 @@ camera firmware are a matched pair:
    launcher's `LD_LIBRARY_PATH` then resolves it to the **retained January library inside the
    new drop**, so any test of "the new SDK" silently exercises the old one. The cached
    `CMAKE_HOME_DIRECTORY` also points at the old path, so a rebuild cannot fix it in place.
-2. **Make `qt/packaging/build-appimage.sh:73-74` soname-derived.** It hard-codes
-   `libdev.so.1.0.3`. Because the new drop still contains that file the copy *succeeds* and
-   quietly stages the January library, while linuxdeploy separately resolves the binary's real
-   `DT_NEEDED` and stages the May one — shipping both plus a symlink to the unused one.
+2. ~~Make `qt/packaging/build-appimage.sh` soname-derived.~~ **Done (issue #15):**
+   the script now bundles exactly the SDK library the binary links and fails if
+   any other `libdev.so*` ends up in the AppDir. It also pins the approved SDK
+   (`APPROVED_SDK_SONAME` / `APPROVED_SDK_SHA256`, default drop `sdk/old/`), so
+   adopting the May build means changing those lines and following this list.
+   `-DSDK_ROOT` (CMake) picks the drop for source builds; since v0.3.2 its default
+   is the January drop in `sdk/old/` too (`qt/cmake/ObsbotSdk.cmake`), and the May
+   drop is used only when selected explicitly, with a configure warning.
 3. **Consider deleting the retained `libdev.so.1.0.3`** from the drop. That restores the safety
    net: a stale binary then fails loudly instead of loading a four-month-old library.
 4. **Re-test gesture control on hardware** — the only command this app sends whose ID moved.

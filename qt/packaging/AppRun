@@ -1,0 +1,186 @@
+#!/bin/sh
+# AppImage entry point for OBSBOT4Linux.
+#
+# Runs an offline compatibility pre-check, then execs the real binary. The check
+# turns the dynamic loader's terse failures into a clear message:
+#   * host glibc older than the AppImage's bundled payload needs;
+#   * a system library the AppImage relies on (GLib, the GL stack, xcb, ...) is
+#     missing, or too old for a versioned symbol (e.g. libstdc++).
+# The library check only reports what the dynamic loader would reject anyway.
+# The glibc gate is the highest requirement of the bundled payload (at most the
+# supported minimum, 2.39, enforced at build time). Anything it cannot determine
+# (non-glibc host, no ldd/getconf) falls through to a normal launch.
+#
+# Bypass: OBSBOT4LINUX_SKIP_PREFLIGHT=1
+#
+# GLIBC_REQUIRED is filled in by build-appimage.sh with the highest glibc version
+# any bundled file needs (checked there against the 2.39 ceiling).
+
+GLIBC_REQUIRED='@GLIBC_REQUIRED@'
+
+HERE=$(dirname "$(readlink -f "$0")")
+BIN="$HERE/usr/bin/obsbot4linux"
+XCB_PLUGIN="$HERE/usr/plugins/platforms/libqxcb.so"
+: "${APPDIR:=$HERE}"
+export APPDIR
+
+# version_lt A B: true when A is strictly older than B.
+version_lt() {
+    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]
+}
+
+# Install hint for libraries we deliberately take from the host.
+pkg_hint() {
+    case $1 in
+        libglib-2.0.so*|libgio-2.0.so*|libgobject-2.0.so*|libgmodule-2.0.so*|libgthread-2.0.so*)
+            printf '    Arch / CachyOS / Manjaro:  sudo pacman -S glib2\n'
+            printf '    Debian / Ubuntu / Mint:    sudo apt install libglib2.0-0t64   (older releases: libglib2.0-0)\n'
+            printf '    Fedora:                    sudo dnf install glib2\n' ;;
+        libpulse.so*|libpulse-simple.so*)
+            printf '    Arch / CachyOS / Manjaro:  sudo pacman -S libpulse\n'
+            printf '    Debian / Ubuntu / Mint:    sudo apt install libpulse0\n'
+            printf '    Fedora:                    sudo dnf install pulseaudio-libs\n' ;;
+        libxcb-cursor.so*)
+            printf '    Arch / CachyOS / Manjaro:  sudo pacman -S xcb-util-cursor\n'
+            printf '    Debian / Ubuntu / Mint:    sudo apt install libxcb-cursor0\n'
+            printf '    Fedora:                    sudo dnf install xcb-util-cursor\n' ;;
+        libxkbcommon-x11.so*)
+            printf '    Arch / CachyOS / Manjaro:  sudo pacman -S libxkbcommon-x11\n'
+            printf '    Debian / Ubuntu / Mint:    sudo apt install libxkbcommon-x11-0\n'
+            printf '    Fedora:                    sudo dnf install libxkbcommon-x11\n' ;;
+        libstdc++.so*|libgcc_s.so*)
+            printf '    Arch / CachyOS / Manjaro:  sudo pacman -S gcc-libs\n'
+            printf '    Debian / Ubuntu / Mint:    sudo apt install libstdc++6 libgcc-s1\n'
+            printf '    Fedora:                    sudo dnf install libstdc++ libgcc\n' ;;
+        libGL.so*|libGLX.so*|libOpenGL.so*|libEGL.so*)
+            printf '    Arch / CachyOS / Manjaro:  sudo pacman -S libglvnd mesa\n'
+            printf '    Debian / Ubuntu / Mint:    sudo apt install libgl1 libegl1 libopengl0\n'
+            printf '    Fedora:                    sudo dnf install libglvnd-glx libglvnd-egl libglvnd-opengl\n' ;;
+        *)
+            printf '    Find the package that provides it:\n'
+            printf '      Arch: pacman -F %s    Debian/Ubuntu: apt-file search %s    Fedora: dnf provides "*/%s"\n' "$1" "$1" "$1" ;;
+    esac
+}
+
+fail() { # $1 = full message (multi-line), $2 = one-line summary
+    {
+        printf 'OBSBOT4Linux cannot start on this system.\n\n%s\n\n' "$1"
+        printf 'To skip this check: OBSBOT4LINUX_SKIP_PREFLIGHT=1 %s\n' "${APPIMAGE:-$0}"
+    } >&2
+    # Launched from a file manager there is no terminal to read; show a desktop
+    # notification too when one is possible (local only, no network).
+    if [ ! -t 2 ] && command -v notify-send >/dev/null 2>&1; then
+        notify-send -u critical -a OBSBOT4Linux "OBSBOT4Linux cannot start" \
+            "$2 Run it from a terminal for details." >/dev/null 2>&1 || true
+    fi
+    exit 127
+}
+
+# Append the loader problems ldd reports for $1 to $report / $summary.
+check_target() {
+    out=$(LC_ALL=C ldd "$1" 2>&1) || true
+    # Newline-only splitting: paths may contain spaces.
+    old_ifs=$IFS
+    IFS='
+'
+    set -f
+    for lib in $(printf '%s\n' "$out" | awk '/=> not found/ { print $1 }' | sort -u); do
+        case $report in *"Missing system library: $lib
+"*) continue ;; esac
+        report="$report  Missing system library: $lib
+$(pkg_hint "$lib")
+"
+        [ -n "$summary" ] || summary="Missing system library $lib."
+    done
+    # e.g. "...: /usr/lib/libc.so.6: version `GLIBC_2.43' not found (required by /x/libfoo.so)"
+    for line in $(printf '%s\n' "$out" | sed -n "s/.*: \([^:]*\): version \`\([^']*\)' not found (required by \(.*\))\$/\1|\2|\3/p" | sort -u); do
+        lib=${line%%|*}; rest=${line#*|}; tag=${rest%%|*}; by=${rest#*|}
+        by=$(readlink -f -- "$by" 2>/dev/null || printf '%s' "$by")
+        # Only glibc defines GLIBC_<number> version tags, whichever of its
+        # libraries reports it (libc, libm, libresolv, ld-linux, ...).
+        case $tag in
+            GLIBC_[0-9]*)
+                entry="  This system's glibc is too old: ${by#"$HERE"/} needs $tag.
+  glibc cannot be installed separately: use a newer release of your distribution,
+  or build from source (see docs/INSTALL.md)." ;;
+            *)
+                entry="  System library too old: ${lib##*/} lacks $tag (needed by ${by#"$HERE"/})
+  It needs a newer version (a newer distribution release may be needed):
+$(pkg_hint "${lib##*/}")" ;;
+        esac
+        case $report in *"$entry"*) continue ;; esac
+        report="$report$entry
+"
+        [ -n "$summary" ] || summary="System library ${lib##*/} is too old ($tag)."
+    done
+    IFS=$old_ifs
+    set +f
+}
+
+preflight() {
+    # 1. glibc version (cheap, and the one failure the loader words worst).
+    host_glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || return 0   # not glibc: let the loader decide
+    host_glibc=${host_glibc#glibc }
+    case $GLIBC_REQUIRED in @*@|'') ;; *)
+        if version_lt "$host_glibc" "$GLIBC_REQUIRED"; then
+            fail "  This AppImage needs glibc $GLIBC_REQUIRED or newer; this system has glibc $host_glibc.
+  Use a newer release of your distribution, or build from source (see docs/INSTALL.md)." \
+                 "It needs glibc $GLIBC_REQUIRED or newer (this system has $host_glibc)."
+        fi ;;
+    esac
+
+    # 2. Loader dry-run (ldd) over the binary, plus — for a plain launch that will
+    #    use xcb (see check_xcb below) — the xcb platform plugin, which Qt loads at
+    #    runtime, outside NEEDED.
+    command -v ldd >/dev/null 2>&1 || return 0
+    report=''
+    summary=''
+    check_target "$BIN"
+    if [ -f "$XCB_PLUGIN" ] && [ "$check_xcb" = 1 ]; then check_target "$XCB_PLUGIN"; fi
+    if [ -n "$report" ]; then
+        fail "${report%
+}
+  Fix the problems above, then start OBSBOT4Linux again." "$summary"
+    fi
+}
+
+# xcb_without_fallback SPEC: true when the Qt platform list SPEC ("a;b:opt;...")
+# names xcb and no other entry has its platform plugin in this AppImage — then a
+# broken xcb plugin means no window at all. With a bundled fallback (e.g.
+# "xcb;offscreen") Qt moves on by itself, so refusing would be wrong. Qt matches
+# platform names without regard to case ("Offscreen" works), so this does too.
+xcb_without_fallback() {
+    has_xcb=0; fallback=0
+    spec=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+    old_ifs=$IFS; IFS=';'
+    set -f; names=''
+    for e in $spec; do names="$names ${e%%:*}"; done
+    set +f; IFS=$old_ifs
+    for n in $names; do
+        case $n in
+            xcb) has_xcb=1 ;;
+            wayland) for p in "$HERE"/usr/plugins/platforms/libqwayland-*.so; do [ -f "$p" ] && fallback=1; done ;;
+            *) [ -f "$HERE/usr/plugins/platforms/libq$n.so" ] && fallback=1 ;;
+        esac
+    done
+    [ $has_xcb = 1 ] && [ $fallback = 0 ]
+}
+
+# Check the xcb platform plugin's libraries only for a plain launch — no
+# arguments, the double-click case — where the platform follows main.cpp's
+# environment rule: inside the AppImage, unset or wayland* QT_QPA_PLATFORM becomes
+# xcb, and OBSBOT_QT_PLATFORM overrides it. With arguments (--self-test, --help,
+# Qt's -platform, ...) this one check is skipped rather than re-parsing them: Qt
+# still reports a missing xcb library itself.
+check_xcb=0
+if [ $# -eq 0 ]; then
+    if [ -n "${OBSBOT_QT_PLATFORM:-}" ]; then plat=$OBSBOT_QT_PLATFORM
+    else
+        case ${QT_QPA_PLATFORM:-} in ''|*wayland*) plat=xcb ;; *) plat=$QT_QPA_PLATFORM ;; esac
+    fi
+    if xcb_without_fallback "$plat"; then check_xcb=1; fi
+fi
+
+[ "${OBSBOT4LINUX_SKIP_PREFLIGHT:-0}" = 1 ] || preflight
+
+exec "$BIN" "$@"

@@ -1,24 +1,24 @@
 # OBSBOT Tiny 3 Command Center — Qt 6 / QML build.
 #
-# Repo-local SDK: links the vendored libdev.so from ../sdk/libdev_v2.1.0_8 with an
-# rpath pointing at that directory. No global SDK install, no sudo. The launcher
+# Repo-local SDK: links the vendored libdev.so (by default the January 2026 drop
+# in ../sdk/old/libdev_v2.1.0_8, the SDK the releases ship) with an rpath
+# pointing at that directory. No global SDK install, no sudo. The launcher
 # script also exports LD_LIBRARY_PATH as a belt-and-braces fallback.
 cmake_minimum_required(VERSION 3.21)
 
-project(obsbot4linux VERSION 0.3.1 LANGUAGES CXX)
+project(obsbot4linux VERSION 0.3.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
 # ---- Vendored OBSBOT SDK (repo-local) --------------------------------------
-set(SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/libdev_v2.1.0_8")
-set(SDK_INC  "${SDK_ROOT}/include")
-set(SDK_LIB  "${SDK_ROOT}/linux/x86_64-release")
-
-if(NOT EXISTS "${SDK_LIB}/libdev.so")
-    message(FATAL_ERROR "libdev.so not found at ${SDK_LIB} — is the repo-local SDK present?")
-endif()
+# Default: the January 2026 build the releases ship, kept in sdk/old/ because
+# sdk/libdev_v2.1.0_8/ now holds OBSBOT's May re-release. Another drop is used
+# only when chosen with -DSDK_ROOT=… (cmake/ObsbotSdk.cmake explains and checks).
+set(OBSBOT_SDK_DEFAULT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/old/libdev_v2.1.0_8")
+set(OBSBOT_SDK_PIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/build-appimage.sh")
+include(cmake/ObsbotSdk.cmake)
 
 # ---- Qt 6 ------------------------------------------------------------------
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Quick Gui Qml QuickControls2 Multimedia)
@@ -83,7 +83,8 @@ target_link_libraries(obsbot4linux PRIVATE
     pthread
 )
 
-# Repo-local runtime linking: find libdev.so.1 (SONAME) from the vendored dir.
+# Repo-local runtime linking: find the SDK's SONAME (libdev.so.1.0.3 for the
+# January build) in the vendored dir.
 set_target_properties(obsbot4linux PROPERTIES
     BUILD_WITH_INSTALL_RPATH FALSE
     BUILD_RPATH   "${SDK_LIB}"
@@ -112,4 +113,34 @@ if(BUILD_TESTS)
     add_executable(settings_roundtrip_test tests/settings_roundtrip_test.cpp src/Settings.cpp)
     target_link_libraries(settings_roundtrip_test PRIVATE Qt6::Core)
     add_test(NAME settings_roundtrip COMMAND settings_roundtrip_test)
+
+    # AppImage packaging scripts (issue #15): glibc ceiling check + AppRun pre-check.
+    find_program(BASH_PROGRAM bash REQUIRED)
+    add_test(NAME appimage_glibc_ceiling
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-glibc-ceiling.sh)
+    add_test(NAME appimage_apprun_preflight
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-apprun.sh)
+    add_test(NAME appimage_appdir_lib
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-appdir-lib.sh)
+    add_test(NAME sdk_select
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-sdk-select.sh ${CMAKE_COMMAND})
+    add_test(NAME sdk_pin_refs
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-sdk-pin-refs.sh)
+    set_tests_properties(sdk_pin_refs PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    add_test(NAME sdk_pin_refs_cases
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-sdk-pin-refs-cases.sh)
+    set_tests_properties(sdk_pin_refs_cases PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    add_test(NAME appimage_sdk_refusal
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-build-sdk-refusal.sh)
+    set_tests_properties(appimage_sdk_refusal PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    add_test(NAME appimage_floor_parse
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --unit)
+    set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight appimage_appdir_lib
+                         appimage_floor_parse sdk_select PROPERTIES TIMEOUT 60)
+    # The loader check itself, against Ubuntu 24.04 (packaging/floor/README.md):
+    # OBSBOT_FLOOR_ROOT unset → SKIPPED; set but not a directory, or bwrap/X11/GLib
+    # development files missing → FAILED.
+    add_test(NAME appimage_floor_loader
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --floor)
+    set_tests_properties(appimage_floor_loader PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
