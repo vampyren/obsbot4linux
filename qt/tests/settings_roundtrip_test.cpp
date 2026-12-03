@@ -14,6 +14,23 @@ static int failures = 0;
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
 
+    // The default location the docs and comments state (Settings.h, README,
+    // INSTALL): $XDG_CONFIG_HOME when absolute, else ~/.config, then
+    // obsbot4linux/obsbot4linux.json. Only the path is computed; nothing is
+    // written.
+    {
+        const QByteArray home = qgetenv("HOME");
+        qunsetenv("OBSBOT4LINUX_CONFIG");
+        qputenv("XDG_CONFIG_HOME", "/tmp/obsbot-xdg-probe");
+        CHECK(Settings::configPath() == QStringLiteral("/tmp/obsbot-xdg-probe/obsbot4linux/obsbot4linux.json"));
+        qputenv("HOME", "/tmp/obsbot-home-probe");
+        qputenv("XDG_CONFIG_HOME", "relative/dir");
+        CHECK(Settings::configPath() == QStringLiteral("/tmp/obsbot-home-probe/.config/obsbot4linux/obsbot4linux.json"));
+        qunsetenv("XDG_CONFIG_HOME");
+        CHECK(Settings::configPath() == QStringLiteral("/tmp/obsbot-home-probe/.config/obsbot4linux/obsbot4linux.json"));
+        qputenv("HOME", home);
+    }
+
     // Route the config to a throwaway path via the documented env override.
     // (Rebrand fallout: this was still the old OBSBOT_TINY3_CONFIG name, so the
     // override silently stopped applying and the test read AND WROTE the user's

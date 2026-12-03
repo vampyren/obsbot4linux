@@ -1,8 +1,9 @@
 // Per-user settings + preset persistence for the OBSBOT Tiny 3 Qt app.
 //
 // Stored as a single JSON document at ~/.config/obsbot4linux/obsbot4linux.json
-// ($XDG_CONFIG_HOME instead of ~/.config when that is set). The path can be
-// overridden with the OBSBOT4LINUX_CONFIG environment variable.
+// ($XDG_CONFIG_HOME instead of ~/.config when it is set to an absolute path).
+// The OBSBOT4LINUX_CONFIG environment variable overrides the path; a relative
+// value is resolved against the working directory.
 //
 // This is a plain value store — no SDK, no Qt GUI dependency beyond QtCore — so
 // it is trivially testable and safe to touch from the GUI thread only.

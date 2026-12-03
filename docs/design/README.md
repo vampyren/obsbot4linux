@@ -186,7 +186,7 @@ Per-session (runtime) state, mirrored from the SDK where applicable:
 Triggers: SDK discovery/connection callbacks drive `conn`/`run` and status; user actions drive the rest and each appends a log entry.
 
 ### Persistence (per-user)
-- Persist settings + presets to a per-user JSON file: **`~/.config/obsbot4linux/obsbot4linux.json`** (`$XDG_CONFIG_HOME` instead of `~/.config` when set; override with `OBSBOT4LINUX_CONFIG`).
+- Persist settings + presets to a per-user JSON file: **`~/.config/obsbot4linux/obsbot4linux.json`** (`$XDG_CONFIG_HOME` instead of `~/.config` when it is set to an absolute path; override with `OBSBOT4LINUX_CONFIG`).
 - Presets must store at least **name, pan, tilt, zoom, and FOV** (FOV only if the SDK/device exposes it).
 - Also persist last-used step/speed and image/tracking config so the UI restores on relaunch. Load on startup; write on change (debounced).
 

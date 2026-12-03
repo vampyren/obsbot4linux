@@ -235,6 +235,7 @@ The installed app stores settings per-user (XDG), not in the repo:
 ```
 ~/.config/obsbot4linux/obsbot4linux.json
 ```
+`$XDG_CONFIG_HOME` replaces `~/.config` when it is set to an absolute path.
 Override with `OBSBOT4LINUX_CONFIG=/path`.
 
 ## Icon

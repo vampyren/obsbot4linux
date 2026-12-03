@@ -243,7 +243,7 @@ options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
   Meet using the camera at the same time.
 - **Config** is stored per-user at
   `~/.config/obsbot4linux/obsbot4linux.json`
-  (override with `OBSBOT4LINUX_CONFIG=/path/to/file`).
+  (`$XDG_CONFIG_HOME` instead of `~/.config` when it is set to an absolute path); override with `OBSBOT4LINUX_CONFIG=/path/to/file`.
 
 ---
 

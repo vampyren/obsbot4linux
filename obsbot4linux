@@ -15,8 +15,9 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 # Run the app from the repo root, wherever the launcher was invoked from.
-# (Settings no longer depend on this: they live in ~/.config/obsbot4linux/,
-# see qt/src/Settings.cpp.)
+# (The default settings file does not depend on this: it lives in
+# ~/.config/obsbot4linux/, see qt/src/Settings.cpp. A relative
+# OBSBOT4LINUX_CONFIG is resolved against this folder.)
 cd "$SCRIPT_DIR"
 
 QT_DIR="$SCRIPT_DIR/qt"

@@ -124,7 +124,8 @@ sudo apt install cmake g++ qt6-base-dev qt6-declarative-dev \
 
 Per-user XDG path (so it works when installed from an AppImage, not just from the
 repo): `~/.config/obsbot4linux/obsbot4linux.json` (`$XDG_CONFIG_HOME` instead of
-`~/.config` when set). Override with `OBSBOT4LINUX_CONFIG=/path`. Persists preset 1–3 names + pan/tilt/zoom/FOV, move
+`~/.config` when it is set to an absolute path). Override with
+`OBSBOT4LINUX_CONFIG=/path`. Persists preset 1–3 names + pan/tilt/zoom/FOV, move
 step, speed, FOV choice, framing sub-mode, startup preset, gesture, and the
 "return after AI off" flag (UI restores on relaunch).
 

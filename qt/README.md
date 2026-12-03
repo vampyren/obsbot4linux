@@ -125,6 +125,7 @@ Persisted to an XDG config file:
 ~/.config/obsbot4linux/obsbot4linux.json
 ```
 
+`$XDG_CONFIG_HOME` replaces `~/.config` when it is set to an absolute path.
 Override with `OBSBOT4LINUX_CONFIG=/path/to/file`. Persists: preset 1–3 names +
 positions (pan/tilt/zoom/FOV), move step, speed, FOV choice, startup preset,
 "return after AI off" preset, preview resolution, sleep-on-exit, image params,

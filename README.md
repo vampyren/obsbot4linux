@@ -26,7 +26,7 @@ There's no official OBSBOT control app for Linux. This fills that gap with a com
 - **Embedded live preview** — the camera's real video stream right in the app window, at a selectable resolution (1080p30 / 1080p60 / 720p60 / 4K30), with an external `ffplay` window kept as a fallback. No fake/placeholder video is ever shown.
 - **Activity log** — every command and its real SDK return code, so you always know what the camera actually did.
 
-Settings and presets persist to `~/.config/obsbot4linux/obsbot4linux.json`.
+Settings and presets persist to `~/.config/obsbot4linux/obsbot4linux.json` (`$XDG_CONFIG_HOME` instead of `~/.config` when it is set to an absolute path).
 
 ## Screenshots
 
