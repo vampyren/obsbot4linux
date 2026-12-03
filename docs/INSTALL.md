@@ -41,8 +41,8 @@ the drop is expected. Before v0.3.2 a source build used
 `sdk/libdev_v2.1.0_8/` (since 2026-05 the May drop); a build folder from
 v0.3.1 or earlier switches to the January drop at its next configure, and stops
 there if that drop is missing, until it is in place or `-DSDK_ROOT` selects
-another. A folder configured with `-DSDK_ROOT` (or on the #15 branch before
-the default moved to the January drop) keeps the drop it remembers, with the
+another. A folder configured with `-DSDK_ROOT` (or by a pre-release
+development build that stored the May drop) keeps the drop it remembers, with the
 warning when that is not the January build; delete the folder to return to the
 default. The check runs when
 a build folder is configured. **If you replace SDK files in place** (copy another
@@ -204,7 +204,7 @@ so there is no global SDK install and no `sudo`.
 ### Hardware-free tests
 
 ```sh
-ctest --test-dir qt/build --output-on-failure         # some skip: without the January SDK in sdk/old/, outside a git checkout, or without OBSBOT_FLOOR_ROOT
+ctest --test-dir qt/build --output-on-failure         # some skip: without git or outside a git checkout, without OBSBOT_FLOOR_ROOT, or (in a -DSDK_ROOT build) without the January SDK in sdk/old/
 ./qt/build/obsbot4linux --self-test         # discovery + clean shutdown
 QT_QPA_PLATFORM=offscreen ./qt/build/obsbot4linux   # load the full UI headless
 ```
@@ -254,9 +254,9 @@ options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
 | `The January 2026 OBSBOT SDK … was not found` at configure | Place the January drop in `sdk/old/libdev_v2.1.0_8/` (section 1), or select another drop with `-DSDK_ROOT=…`. |
 | `libdev.so not found at …` at configure | The folder given with `-DSDK_ROOT` has no `linux/x86_64-release/libdev.so`; check the path. |
 | Camera not detected (`--self-test` says NO DEVICE) | Check USB; ensure you're in the `video` group; close other apps holding the camera. |
-| AppImage won't mount (`Cannot mount AppImage` / `No suitable fusermount binary`) | Install `fuse3` (it needs the `fusermount3` helper, not libfuse2), or run it with `--appimage-extract-and-run` (section 2). |
+| AppImage won't mount (`Cannot mount AppImage` / `No suitable fusermount binary`) | Install `fuse3` (it needs the `fusermount3` or `fusermount` helper, not libfuse2), or run it with `--appimage-extract-and-run` (section 2). |
 | `OBSBOT4Linux cannot start on this system` — missing system library | Install the package it names (e.g. `glib2` / `libpulse` on Arch). |
 | `OBSBOT4Linux cannot start on this system` — glibc too old | The AppImage needs glibc 2.39+; use a newer distro release or build from source. |
 | `QRhiGles2: Failed to create context` | `QT_QUICK_BACKEND=software ./…AppImage`. |
-| Wants a specific platform | Source build: `QT_QPA_PLATFORM=xcb` (or `wayland`) before the binary. AppImage: xcb by default (X11, or XWayland on a Wayland desktop); `QT_QPA_PLATFORM=wayland` is ignored there, and `OBSBOT_QT_PLATFORM=<name>` chooses another bundled platform. |
+| Wants a specific platform | Source build: `QT_QPA_PLATFORM=xcb` (or `wayland`) before the binary. AppImage: X11/xcb only (XWayland on a Wayland desktop); a `QT_QPA_PLATFORM` containing `wayland` is replaced with xcb, and native Wayland is not available (`qt/packaging/README.md`). |
 | Preview shows MJPEG warnings | Harmless camera-stream quirks; the app runs `ffplay -loglevel error` to hide them. |

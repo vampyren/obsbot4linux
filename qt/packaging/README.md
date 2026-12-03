@@ -218,7 +218,7 @@ Native Wayland is not supported in the AppImage (v0.3.2 ships X11/xcb only).
 bundle the wayland-egl graphics-integration plugin, so such a build, when forced
 onto native Wayland (`OBSBOT_QT_PLATFORM=wayland`), aborts with "Failed to load
 client buffer integration: wayland-egl". Inside an AppImage the app replaces an
-unset or `wayland…` `QT_QPA_PLATFORM` with xcb, keeps any other value, and
+unset `QT_QPA_PLATFORM`, or one containing `wayland`, with xcb, keeps any other value, and
 `OBSBOT_QT_PLATFORM` overrides both. The floor
 check would reject the Wayland plugins (its Ubuntu 24.04 system lacks
 `libwayland-cursor`). xcb via XWayland is the supported path.
