@@ -59,9 +59,9 @@ The `sdk/` folder is git-ignored, so it never gets committed or published.
 For 64-bit Linux with **glibc 2.39 or newer**, GCC 14's C++ runtime
 (`libstdc++`) and GLib 2.80 or newer — the baseline of Ubuntu 24.04. It is built
 for Arch/CachyOS and other rolling distros, Ubuntu 24.04+, Linux Mint 22+,
-Debian 13+ and Fedora 40+. **Tested for v0.3.2:** Ubuntu 24.04.5 (the release
-check below) and an Ubuntu 26.04 GNOME desktop; Linux Mint 22.3 and CachyOS
-are awaiting confirmation.
+Debian 13+ and Fedora 40+. **Tested for v0.3.2 and v0.3.3:** Ubuntu 24.04.5
+(the release check below) and an Ubuntu 26.04 GNOME desktop. **v0.3.3 on
+CachyOS:** Verified on CachyOS KDE Plasma with an OBSBOT Tiny 3 (firmware 6.6.9.1). The published AppImage launched, detected the camera, and woke it from sleep. Both built-in preview modes showed live video when selected, and the camera responded to movement controls. Linux Mint 22.3 still awaits direct confirmation.
 
 ```sh
 chmod +x OBSBOT4Linux-x86_64.AppImage
