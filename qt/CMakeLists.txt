@@ -130,6 +130,9 @@ if(BUILD_TESTS)
     add_test(NAME sdk_pin_refs_cases
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-sdk-pin-refs-cases.sh)
     set_tests_properties(sdk_pin_refs_cases PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    add_test(NAME appimage_sdk_refusal
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-build-sdk-refusal.sh)
+    set_tests_properties(appimage_sdk_refusal PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     add_test(NAME appimage_floor_parse
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --unit)
     set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight appimage_appdir_lib

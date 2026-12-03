@@ -68,9 +68,11 @@ chmod +x OBSBOT4Linux-x86_64.AppImage
 ```
 
 The AppImage bundles Qt, the QML runtime and the OBSBOT SDK; it uses your
-system's GPU/OpenGL, X11/xcb, GLib and PulseAudio client libraries (all present
-on any KDE or GNOME desktop; it runs on Wayland via XWayland). Nothing is
-installed system-wide.
+system's GPU/OpenGL, X11/xcb, GLib and PulseAudio client libraries (usually
+present on a KDE or GNOME desktop; a few, such as `libxcb-cursor0` or the OpenGL
+library `libopengl0`, are missing on some minimal installs, and the start-up
+check below names the package to install; it runs on Wayland via XWayland).
+Nothing is installed system-wide.
 
 **Changed in v0.3.2 (#15).** The v0.3.1 AppImage did not start on Ubuntu 24.04
 (`version 'GLIBC_2.43' not found (required by …/libglib-2.0.so.0)`): it bundled

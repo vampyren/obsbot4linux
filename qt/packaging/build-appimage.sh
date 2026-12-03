@@ -22,6 +22,12 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)   # qt/packaging
 . "$HERE/appdir-lib.sh"
 QT_DIR=$(cd -- "$HERE/.." && pwd)                   # qt/
 REPO=$(cd -- "$QT_DIR/.." && pwd)                   # repo root
+DIST="$REPO/dist"
+OUT="$DIST/OBSBOT4Linux-x86_64.AppImage"
+# The AppImage keeps the name UNCHECKED until the floor check passes.
+UNCHECKED="$DIST/OBSBOT4Linux-x86_64-UNCHECKED.AppImage"
+# A build that stops early must not leave an older file under the release name.
+rm -f "$OUT" "$UNCHECKED"
 # --- the approved OBSBOT SDK ---------------------------------------------------
 # Release builds ship ONLY this exact SDK library. Decision 2026-09-06: stay on
 # the January 2026 build (docs/dev/SDK_REDROP_2026-05.md §9). Its drop lives in
@@ -51,8 +57,6 @@ verify_approved_sdk "$SDK_LIB" libdev.so "$APPROVED_SDK_SHA256"
 BUILD="$QT_DIR/build-appimage"
 APPDIR="$QT_DIR/AppDir"
 TOOLS="$HERE/tools"
-DIST="$REPO/dist"
-OUT="$DIST/OBSBOT4Linux-x86_64.AppImage"
 mkdir -p "$DIST"
 
 mkdir -p "$TOOLS"
@@ -203,9 +207,6 @@ install_apprun "$APPDIR" "$HERE/AppRun" "$GLIBC_REQUIRED"
 echo ">> AppRun installed (gate: glibc >= $GLIBC_REQUIRED)"
 
 # --- build the AppImage from the pruned AppDir ------------------------------
-# It keeps the name UNCHECKED until the floor check passes.
-UNCHECKED="$DIST/OBSBOT4Linux-x86_64-UNCHECKED.AppImage"
-rm -f "$OUT" "$UNCHECKED"
 ARCH=x86_64 "$TOOLS/appimagetool" "$APPDIR" "$UNCHECKED"
 chmod +x "$UNCHECKED"
 
