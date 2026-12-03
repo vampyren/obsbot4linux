@@ -1,6 +1,6 @@
 // Presets — manage the three app-local saved positions. Names are editable
-// inline; positions persist to ./config/obsbot4linux.json and survive a
-// restart. "Save current position" fills the next empty slot.
+// inline; positions persist to ~/.config/obsbot4linux/obsbot4linux.json and
+// survive a restart. "Save current position" fills the next empty slot.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic

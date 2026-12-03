@@ -185,8 +185,8 @@ Per-session (runtime) state, mirrored from the SDK where applicable:
 
 Triggers: SDK discovery/connection callbacks drive `conn`/`run` and status; user actions drive the rest and each appends a log entry.
 
-### Persistence (repo-local)
-- Persist settings + presets to a repo-local JSON file: **`./config/obsbot-tiny3-control.json`**.
+### Persistence (per-user)
+- Persist settings + presets to a per-user JSON file: **`~/.config/obsbot4linux/obsbot4linux.json`** (`$XDG_CONFIG_HOME` instead of `~/.config` when set; override with `OBSBOT4LINUX_CONFIG`).
 - Presets must store at least **name, pan, tilt, zoom, and FOV** (FOV only if the SDK/device exposes it).
 - Also persist last-used step/speed and image/tracking config so the UI restores on relaunch. Load on startup; write on change (debounced).
 
@@ -274,7 +274,7 @@ Map each UI action to the corresponding OBSBOT SDK capability. **Method names be
 - [ ] PTZ **STEP mode is the default**: one interaction = one bounded, clamped move; no continuous motion.
 - [ ] Velocity mode scaffolded but **disabled by default**, gated behind a flag, with stop-on-release, stop-on-window-blur, stop-on-error, and a timeout/deadman stop stubbed in.
 - [ ] Video preview is a GStreamer/ffplay **placeholder** with external-preview affordance; **no fake embedded feed**; viewfinder region is a single surface ready to host a real `VideoOutput`/GStreamer sink with overlays layered on top.
-- [ ] Settings + presets persist to `./config/obsbot-tiny3-control.json`; presets store name, pan, tilt, zoom, and FOV (if available); state restores on relaunch.
+- [ ] Settings + presets persist to `~/.config/obsbot4linux/obsbot4linux.json`; presets store name, pan, tilt, zoom, and FOV (if available); state restores on relaunch.
 - [ ] Image / exposure / HDR / WB controls are **capability-gated** — disabled with a clear hint when SDK support is unverified.
 - [ ] Every user action and connection event appends a colored Log line; log auto-scrolls.
 - [ ] SDK actions wired per the mapping table, with exact SDK calls confirmed against the OBSBOT SDK (no assumed signatures shipped).

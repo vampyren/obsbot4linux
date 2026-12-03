@@ -1,8 +1,8 @@
-// Repo-local settings + preset persistence for the OBSBOT Tiny 3 Qt app.
+// Per-user settings + preset persistence for the OBSBOT Tiny 3 Qt app.
 //
-// Stored as a single JSON document at ./config/obsbot4linux.json
-// (relative to the process CWD; the launcher cd's to the repo root). The path
-// can be overridden with the OBSBOT4LINUX_CONFIG environment variable.
+// Stored as a single JSON document at ~/.config/obsbot4linux/obsbot4linux.json
+// ($XDG_CONFIG_HOME instead of ~/.config when that is set). The path can be
+// overridden with the OBSBOT4LINUX_CONFIG environment variable.
 //
 // This is a plain value store — no SDK, no Qt GUI dependency beyond QtCore — so
 // it is trivially testable and safe to touch from the GUI thread only.
@@ -77,7 +77,8 @@ struct AppSettings {
 
 class Settings {
 public:
-    // Resolve the config file path (env override, else ./config/...).
+    // Resolve the config file path (OBSBOT4LINUX_CONFIG, else
+    // ~/.config/obsbot4linux/obsbot4linux.json; see the top of this file).
     static QString configPath();
 
     // Load from disk; returns defaults if the file is absent or unreadable.

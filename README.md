@@ -88,7 +88,7 @@ The releases use OBSBOT's **January 2026** SDK build (`libdev.so.1.0.3`), and a 
 
 ## Status
 
-**v0.3.2** — the camera features were validated on real hardware (a Tiny 3, firmware 6.6.9.1) with v0.3.1 and are unchanged in v0.3.2. Pre-1.0 while features are still being added. New in 0.3.2: the AppImage starts on Ubuntu 24.04 (it now uses the system's GLib and PulseAudio client library) and checks for missing or too-old system libraries before starting (#15). Development notes live in [docs/dev/](docs/dev/); planned work is tracked on the [project board](https://github.com/users/vampyren/projects/4).
+**v0.3.3** — the camera features were validated on real hardware (a Tiny 3, firmware 6.6.9.1) with v0.3.1 and are unchanged since. v0.3.3 corrects outdated references to the settings file location. Pre-1.0 while features are still being added. New in 0.3.2: the AppImage starts on Ubuntu 24.04 (it now uses the system's GLib and PulseAudio client library) and checks for missing or too-old system libraries before starting (#15). Development notes live in [docs/dev/](docs/dev/); planned work is tracked on the [project board](https://github.com/users/vampyren/projects/4).
 
 ## Platform & compatibility
 

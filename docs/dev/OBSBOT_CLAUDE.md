@@ -42,7 +42,7 @@ qt/README.md                         # build/run/deps/architecture/packages
 qt/src/  main.cpp
          CameraController.{h,cpp}    # GUI-thread, QML-facing state + actions + persistence
          CameraWorker.{h,cpp}        # QThread, ALL blocking SDK calls
-         Settings.{h,cpp}            # repo-local JSON persistence
+         Settings.{h,cpp}            # per-user JSON persistence (~/.config)
 qt/qml/  Main.qml  Theme.qml (singleton)
 qt/qml/components/  ActionButton GlassPanel KeyValue LogView NavRail PtzPad RingGlyph
                     SectionLabel Segmented StatusPill Stepper ToggleChip Viewfinder
@@ -123,8 +123,8 @@ sudo apt install cmake g++ qt6-base-dev qt6-declarative-dev \
 ## Where settings / presets are saved
 
 Per-user XDG path (so it works when installed from an AppImage, not just from the
-repo): `~/.config/obsbot-tiny3-control/obsbot-tiny3-control.json`. Override with
-`OBSBOT_TINY3_CONFIG=/path`. Persists preset 1–3 names + pan/tilt/zoom/FOV, move
+repo): `~/.config/obsbot4linux/obsbot4linux.json` (`$XDG_CONFIG_HOME` instead of
+`~/.config` when set). Override with `OBSBOT4LINUX_CONFIG=/path`. Persists preset 1–3 names + pan/tilt/zoom/FOV, move
 step, speed, FOV choice, framing sub-mode, startup preset, gesture, and the
 "return after AI off" flag (UI restores on relaunch).
 
