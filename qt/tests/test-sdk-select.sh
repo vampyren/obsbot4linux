@@ -108,8 +108,16 @@ touch -r "$T/stamp" "$K/libdev.so" "$K/libdev.so.1.0.3"
 rm -f "$T/b-keep/app.built"
 bout=$("$CMAKE" --build "$T/b-keep" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
 [ $rc -eq 0 ] && [ $brc1 -eq 0 ] && [ $brc -ne 0 ] && [ ! -e "$T/b-keep/app.built" ] &&
-    [[ $bout == *"changed since this build folder was configured"* ]] &&
+    [[ $bout == *"changed since this build folder was configured"* ]] && [[ $bout == *"Delete the build folder"* ]] &&
     ok "SDK bytes swapped with their dates kept stop the next build before the app" || bad "date-preserving swap" "brc1=$brc1 brc=$brc $bout"
+drop jan-hdr "january-bytes"; echo "int v1;" > "$T/jan-hdr/include/dev.hpp"
+conf hdr "$T/jan-hdr" "$T/pin.sh"
+"$CMAKE" --build "$T/b-hdr" >/dev/null 2>&1; brc1=$?
+touch -r "$T/jan-hdr/include/dev.hpp" "$T/stamp"; echo "int v2;" > "$T/jan-hdr/include/dev.hpp"; touch -r "$T/stamp" "$T/jan-hdr/include/dev.hpp"
+rm -f "$T/b-hdr/app.built"
+bout=$("$CMAKE" --build "$T/b-hdr" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
+[ $rc -eq 0 ] && [ $brc1 -eq 0 ] && [ $brc -ne 0 ] && [ ! -e "$T/b-hdr/app.built" ] &&
+    ok "...and so do changed SDK headers" || bad "header swap" "brc1=$brc1 brc=$brc $bout"
 rm -f "$T/b-may/app.built"
 bout=$("$CMAKE" --build "$T/b-may" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
 [ $brc -eq 0 ] && [ -e "$T/b-may/app.built" ] &&
@@ -130,6 +138,10 @@ touch -d '+5 seconds' "$T/jan-swap/linux/x86_64-release/libdev.so.1.0.3"
 bout=$("$CMAKE" --build "$T/b-swap" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
 [ $rc -eq 0 ] && [ $brc -ne 0 ] && [[ $bout == *"does not hold the January 2026 build"* ]] &&
     ok "...and so does a changed SDK file" || bad "rerun on SDK change" "rc=$rc brc=$brc $bout"
+
+conf emptyroot "$T/january" "$T/pin.sh" -DSDK_ROOT=
+[ $rc -eq 0 ] && [ "$(cat "$T/b-emptyroot/sdk_lib.txt")" = "$T/january/linux/x86_64-release" ] &&
+    ok "an empty -DSDK_ROOT= means the default" || bad "empty root" "rc=$rc $out"
 
 conf missingother "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/nowhere"
 [ $rc -ne 0 ] && [[ $out == *"libdev.so not found at $T/nowhere/linux/x86_64-release"* ]] &&

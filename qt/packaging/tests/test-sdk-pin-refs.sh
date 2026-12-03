@@ -36,12 +36,21 @@ folder_top=${folder%%/libdev*}/
 # Search every tracked file that exists (a file deleted in the working tree
 # names nothing). Any file that cannot be read fails the test: a silent gap in
 # the search would let an unlisted mention pass.
-mapfile -d '' files < <(cd "$REPO" && git ls-files -z) || { echo "error: cannot list the tracked files" >&2; exit 2; }
-present=(); for f in "${files[@]}"; do [ -e "$REPO/$f" ] && present+=("$f"); done
+# A tracked symbolic link is checked by its target text, as git stores it.
+errs=$(mktemp); list=$(mktemp); trap 'rm -f -- "$errs" "$list"' EXIT
+git -C "$REPO" ls-files -z > "$list" || { echo "error: cannot list the tracked files" >&2; exit 2; }
+mapfile -d '' files < "$list"
+present=(); links=()
+for f in "${files[@]}"; do
+    if [ -L "$REPO/$f" ]; then
+        readlink -- "$REPO/$f" | grep -q -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "$folder_top" && links+=("$f")
+    elif [ -e "$REPO/$f" ]; then present+=("$f")
+    fi
+done
 [ ${#present[@]} -gt 10 ] || { echo "error: only ${#present[@]} tracked files found in $REPO" >&2; exit 2; }
-errs=$(mktemp); trap 'rm -f -- "$errs"' EXIT
-found=$(cd "$REPO" && printf '%s\0' "${present[@]}" |
-    xargs -0 grep -l -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "$folder_top" -- 2>"$errs" | sort)
+found=$( { (cd "$REPO" && printf '%s\0' "${present[@]}" |
+    xargs -0 grep -l -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "$folder_top" -- 2>"$errs")
+    [ ${#links[@]} -eq 0 ] || printf '%s\n' "${links[@]}"; } | sort)
 [ ! -s "$errs" ] || { echo "error: could not search every tracked file:" >&2; cat "$errs" >&2; exit 2; }
 listed=$(sed -n '/<!-- sdk-pin-refs:start -->/,/<!-- sdk-pin-refs:end -->/p' "$DOC" | grep -o '^- `[^`]*`' | sed 's/^- `//; s/`$//' | sort -u)
 [ -n "$listed" ] || { echo "error: no checklist between the sdk-pin-refs markers in $DOC" >&2; exit 2; }

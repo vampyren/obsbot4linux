@@ -16,10 +16,24 @@
 # release SDK. See docs/dev/SDK_REDROP_2026-05.md §9 for the decision.
 #
 # The configure check is kept honest at build time: obsbot_sdk_guard(<target>)
-# makes every build of <target> first re-hash the SDK files and the pin (this
-# file run with cmake -P) and stop if anything differs from what the configure
-# checked. File dates play no part, so a drop copied over another with its
-# original dates is still caught.
+# makes every build of <target> first re-hash the SDK's libraries, its headers
+# and the pin (this file run with cmake -P) and stop if anything differs from
+# what the configure checked. File dates play no part, so a drop copied over
+# another with its original dates is still caught. The way back is a clean
+# build: objects compiled against the old headers would otherwise survive.
+
+# One checksum over every file under the SDK's include/ (path and content).
+function(_obsbot_sdk_headers_sha inc out)
+    file(GLOB_RECURSE _files LIST_DIRECTORIES false RELATIVE "${inc}" "${inc}/*")
+    list(SORT _files)
+    set(_acc "")
+    foreach(_f IN LISTS _files)
+        file(SHA256 "${inc}/${_f}" _h)
+        string(APPEND _acc "${_f} ${_h}\n")
+    endforeach()
+    string(SHA256 _all "${_acc}")
+    set(${out} "${_all}" PARENT_SCOPE)
+endfunction()
 
 if(CMAKE_SCRIPT_MODE_FILE)
     # Build-time guard: inputs are passed with -D by obsbot_sdk_guard().
@@ -33,15 +47,18 @@ if(CMAKE_SCRIPT_MODE_FILE)
     if(EXISTS "${OBSBOT_SDK_GUARD_LIB}/${OBSBOT_SDK_GUARD_SONAME}")
         file(SHA256 "${OBSBOT_SDK_GUARD_LIB}/${OBSBOT_SDK_GUARD_SONAME}" _loaded)
     endif()
+    _obsbot_sdk_headers_sha("${OBSBOT_SDK_GUARD_INC}" _headers)
     if(NOT _pin STREQUAL OBSBOT_SDK_GUARD_PIN OR NOT _sha STREQUAL OBSBOT_SDK_GUARD_SHA
-       OR NOT _loaded STREQUAL OBSBOT_SDK_GUARD_LOADED)
+       OR NOT _loaded STREQUAL OBSBOT_SDK_GUARD_LOADED OR NOT _headers STREQUAL OBSBOT_SDK_GUARD_HEADERS)
         message(FATAL_ERROR
-            "The OBSBOT SDK in ${OBSBOT_SDK_GUARD_LIB}, or the approved checksum, changed "
-            "since this build folder was configured, so the configure check no longer holds.\n"
+            "The OBSBOT SDK, or the approved checksum, changed since this build folder was "
+            "configured, so the configure check no longer holds.\n"
             "  libdev.so sha256 ${OBSBOT_SDK_GUARD_SHA} -> ${_sha}\n"
             "  ${OBSBOT_SDK_GUARD_SONAME} sha256 ${OBSBOT_SDK_GUARD_LOADED} -> ${_loaded}\n"
+            "  headers (${OBSBOT_SDK_GUARD_INC}) ${OBSBOT_SDK_GUARD_HEADERS} -> ${_headers}\n"
             "  approved sha256 ${OBSBOT_SDK_GUARD_PIN} -> ${_pin}\n"
-            "Configure again (cmake -S qt -B <build folder>) to check the SDK now in place.")
+            "Delete the build folder and build again: a clean build checks the SDK now in place "
+            "and compiles everything against its headers.")
     endif()
     return()
 endif()
@@ -51,7 +68,10 @@ set(_obsbot_sdk_help "OBSBOT SDK root (contains include/ and linux/x86_64-releas
 # A relative -DSDK_ROOT is read against this source folder (qt/), whatever its
 # type. (Left to set(CACHE PATH), an untyped one would be read against the
 # folder cmake was started from, a typed one against qt/.)
-if(DEFINED CACHE{SDK_ROOT} AND NOT IS_ABSOLUTE "$CACHE{SDK_ROOT}" AND NOT "$CACHE{SDK_ROOT}" STREQUAL "")
+if(DEFINED CACHE{SDK_ROOT} AND "$CACHE{SDK_ROOT}" STREQUAL "")
+    # -DSDK_ROOT= (empty) means the default.
+    set(SDK_ROOT "${OBSBOT_SDK_DEFAULT_ROOT}" CACHE PATH "${_obsbot_sdk_help}" FORCE)
+elseif(DEFINED CACHE{SDK_ROOT} AND NOT IS_ABSOLUTE "$CACHE{SDK_ROOT}")
     get_filename_component(_obsbot_given "$CACHE{SDK_ROOT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     set(SDK_ROOT "${_obsbot_given}" CACHE PATH "${_obsbot_sdk_help}" FORCE)
 endif()
@@ -95,6 +115,7 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${OBSBOT_SDK_PIN_FILE}" "${SDK_LIB}/libdev.so" "${SDK_LIB}/${_obsbot_soname}")
 file(SHA256 "${SDK_LIB}/libdev.so" _obsbot_sha)
+_obsbot_sdk_headers_sha("${SDK_INC}" _obsbot_headers_sha)
 set(_obsbot_loaded_sha "(missing)")
 if(EXISTS "${SDK_LIB}/${_obsbot_soname}")
     file(SHA256 "${SDK_LIB}/${_obsbot_soname}" _obsbot_loaded_sha)
@@ -128,6 +149,8 @@ function(obsbot_sdk_guard target)
             "-DOBSBOT_SDK_GUARD_PIN=${_obsbot_pin}"
             "-DOBSBOT_SDK_GUARD_SHA=${_obsbot_sha}"
             "-DOBSBOT_SDK_GUARD_LOADED=${_obsbot_loaded_sha}"
+            "-DOBSBOT_SDK_GUARD_INC=${SDK_INC}"
+            "-DOBSBOT_SDK_GUARD_HEADERS=${_obsbot_headers_sha}"
             -P "${_obsbot_sdk_module}"
         COMMENT "Checking the OBSBOT SDK is the one configured"
         VERBATIM)

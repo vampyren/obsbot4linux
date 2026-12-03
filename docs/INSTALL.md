@@ -43,7 +43,10 @@ v0.3.1 or earlier switches to the January drop at its next configure, and stops
 there if that drop is missing, until it is in place or `-DSDK_ROOT` selects
 another. A folder configured with `-DSDK_ROOT` (or from a pre-release v0.3.2
 branch) keeps the drop it remembers, with the warning when that is not the
-January build; delete the folder to return to the default.
+January build; delete the folder to return to the default. Every build checks
+that the SDK's files (library and headers) are still the ones the configure
+step checked; if they changed, the build stops and asks for a clean build
+(delete the build folder).
 
 The `sdk/` folder is git-ignored, so it never gets committed or published.
 
