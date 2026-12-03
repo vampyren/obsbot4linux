@@ -19,7 +19,10 @@ int main(int argc, char **argv) {
     // obsbot4linux/obsbot4linux.json. Only the path is computed; nothing is
     // written.
     {
+        const bool homeSet = qEnvironmentVariableIsSet("HOME");
         const QByteArray home = qgetenv("HOME");
+        const bool xdgSet = qEnvironmentVariableIsSet("XDG_CONFIG_HOME");
+        const QByteArray xdg = qgetenv("XDG_CONFIG_HOME");
         qunsetenv("OBSBOT4LINUX_CONFIG");
         qputenv("XDG_CONFIG_HOME", "/tmp/obsbot-xdg-probe");
         CHECK(Settings::configPath() == QStringLiteral("/tmp/obsbot-xdg-probe/obsbot4linux/obsbot4linux.json"));
@@ -28,7 +31,8 @@ int main(int argc, char **argv) {
         CHECK(Settings::configPath() == QStringLiteral("/tmp/obsbot-home-probe/.config/obsbot4linux/obsbot4linux.json"));
         qunsetenv("XDG_CONFIG_HOME");
         CHECK(Settings::configPath() == QStringLiteral("/tmp/obsbot-home-probe/.config/obsbot4linux/obsbot4linux.json"));
-        qputenv("HOME", home);
+        if (homeSet) qputenv("HOME", home); else qunsetenv("HOME");
+        if (xdgSet) qputenv("XDG_CONFIG_HOME", xdg);
     }
 
     // Route the config to a throwaway path via the documented env override.
@@ -38,6 +42,14 @@ int main(int argc, char **argv) {
     // plus config clobbering. Keep this in sync with Settings.cpp.)
     const QByteArray tmp = "/tmp/obsbot_settings_test.json";
     qputenv("OBSBOT4LINUX_CONFIG", tmp);
+    // Never touch a real settings file: stop before any remove/load/save
+    // unless the override really points at the throwaway file.
+    if (Settings::configPath() != QString::fromLocal8Bit(tmp)) {
+        std::fprintf(stderr, "FAIL: OBSBOT4LINUX_CONFIG is not honoured (configPath() = %s); "
+                             "stopping before touching any settings file\n",
+                     qPrintable(Settings::configPath()));
+        return 1;
+    }
     std::remove(tmp.constData());
 
     // Defaults when the file is absent.
