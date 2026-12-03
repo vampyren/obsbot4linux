@@ -6,13 +6,12 @@ no Qt install, no build. Bundles Qt 6, the QML runtime, the platform plugins
 **glibc 2.39 or newer** with that generation's C++ runtime and GLib (Ubuntu 24.04 /
 Mint 22 and later; any rolling distro). GLib, the PulseAudio client library, the
 C++ runtime and the GPU/X11 libraries come from the user's system. It mounts
-itself with the FUSE helper `fusermount3` (package `fuse3`), not `libfuse2`
+itself with the FUSE helper `fusermount3` (package `fuse3`) or `fusermount`, not `libfuse2`
 (`docs/INSTALL.md` §2).
 
 > **Release artifact:** `dist/OBSBOT4Linux-x86_64.AppImage`, produced only
-> once the floor check below passes. The v0.3.2 release file passed it (Ubuntu
-> 24.04.5) and was also started on an Ubuntu 26.04 GNOME desktop (FUSE mount,
-> main window, `--self-test`). Just `chmod +x` and run it.
+> once the floor check below passes; the release steps are in
+> `docs/dev/RELEASING.md`. Just `chmod +x` and run it.
 
 ## Build it (one command, on a real desktop)
 
@@ -216,9 +215,11 @@ creation → `QRhiGles2: Failed to create context` → SIGABRT).
 
 Native Wayland is not supported in the AppImage (v0.3.2 ships X11/xcb only).
 `WITH_WAYLAND=1` adds the Wayland plugins, but `linuxdeploy-plugin-qt` does not
-bundle the wayland-egl graphics-integration plugin, so such a build aborts with
-"Failed to load client buffer integration: wayland-egl"; inside an AppImage the
-app also selects xcb unless `OBSBOT_QT_PLATFORM` says otherwise, and the floor
+bundle the wayland-egl graphics-integration plugin, so such a build, when forced
+onto native Wayland (`OBSBOT_QT_PLATFORM=wayland`), aborts with "Failed to load
+client buffer integration: wayland-egl". Inside an AppImage the app replaces an
+unset or `wayland…` `QT_QPA_PLATFORM` with xcb, keeps any other value, and
+`OBSBOT_QT_PLATFORM` overrides both. The floor
 check would reject the Wayland plugins (its Ubuntu 24.04 system lacks
 `libwayland-cursor`). xcb via XWayland is the supported path.
 

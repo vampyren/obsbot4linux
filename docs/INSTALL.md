@@ -41,8 +41,10 @@ the drop is expected. Before v0.3.2 a source build used
 `sdk/libdev_v2.1.0_8/` (since 2026-05 the May drop); a build folder from
 v0.3.1 or earlier switches to the January drop at its next configure, and stops
 there if that drop is missing, until it is in place or `-DSDK_ROOT` selects
-another. A folder configured with `-DSDK_ROOT` keeps the drop it remembers, with the warning when that is not the
-January build; delete the folder to return to the default. The check runs when
+another. A folder configured with `-DSDK_ROOT` (or on the #15 branch before
+the default moved to the January drop) keeps the drop it remembers, with the
+warning when that is not the January build; delete the folder to return to the
+default. The check runs when
 a build folder is configured. **If you replace SDK files in place** (copy another
 drop over the folder in use), **use a fresh build folder** (delete it, or pass a
 new `-B`): an existing one may not notice the change, and could link the new
@@ -202,7 +204,7 @@ so there is no global SDK install and no `sudo`.
 ### Hardware-free tests
 
 ```sh
-ctest --test-dir qt/build --output-on-failure         # unit + packaging tests (some skip without the SDK or a floor)
+ctest --test-dir qt/build --output-on-failure         # some skip: without the January SDK in sdk/old/, outside a git checkout, or without OBSBOT_FLOOR_ROOT
 ./qt/build/obsbot4linux --self-test         # discovery + clean shutdown
 QT_QPA_PLATFORM=offscreen ./qt/build/obsbot4linux   # load the full UI headless
 ```
@@ -256,5 +258,5 @@ options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
 | `OBSBOT4Linux cannot start on this system` — missing system library | Install the package it names (e.g. `glib2` / `libpulse` on Arch). |
 | `OBSBOT4Linux cannot start on this system` — glibc too old | The AppImage needs glibc 2.39+; use a newer distro release or build from source. |
 | `QRhiGles2: Failed to create context` | `QT_QUICK_BACKEND=software ./…AppImage`. |
-| Wants a specific platform | Source build: `QT_QPA_PLATFORM=xcb` (or `wayland`) before the binary. The AppImage always uses xcb (X11, or XWayland on a Wayland desktop). |
+| Wants a specific platform | Source build: `QT_QPA_PLATFORM=xcb` (or `wayland`) before the binary. AppImage: xcb by default (X11, or XWayland on a Wayland desktop); `QT_QPA_PLATFORM=wayland` is ignored there, and `OBSBOT_QT_PLATFORM=<name>` chooses another bundled platform. |
 | Preview shows MJPEG warnings | Harmless camera-stream quirks; the app runs `ffplay -loglevel error` to hide them. |
