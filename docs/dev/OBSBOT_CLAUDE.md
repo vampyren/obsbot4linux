@@ -23,6 +23,9 @@ compile-debug loop done here — not deferred to Rex:
 - ✅ `sdk-probe`, `poll_logic_test`, and the GTK reference still build
 - ⏳ **Final hardware validation on Rex's CachyOS PC** (Tiny 3 attached): expect
   `--self-test` to report enum 18 / SN <redacted-SN> / fw 6.6.9.1 and exit 0
+  (this list is the status of that early port round; the published v0.3.3
+  AppImage was later verified on that PC with a Tiny 3, see README "Platform &
+  compatibility")
 
 **Sandbox note (not the official path):** the VM had no root/no distro Qt, so
 Qt 6.8.3 + cmake were fetched into a user dir via `aqtinstall`/pip **only to run
