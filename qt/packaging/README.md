@@ -4,11 +4,15 @@ A self-contained **AppImage** so end users just download it, `chmod +x`, and run
 no Qt install, no build. Bundles Qt 6, the QML runtime, the platform plugins
 (xcb + offscreen), and the OBSBOT SDK (`libdev.so`). Runs on any host with
 **glibc 2.39 or newer** with that generation's C++ runtime and GLib (Ubuntu 24.04 /
-Mint 22 and later; any rolling distro).
+Mint 22 and later; any rolling distro). GLib, the PulseAudio client library, the
+C++ runtime and the GPU/X11 libraries come from the user's system. It mounts
+itself with the FUSE helper `fusermount3` (package `fuse3`), not `libfuse2`
+(`docs/INSTALL.md` §2).
 
-> **Prebuilt artifact:** `dist/OBSBOT4Linux-x86_64.AppImage` (validated:
-> loads the full GUI headless with no errors; `--self-test` runs discovery +
-> clean shutdown against the bundled SDK). Just `chmod +x` and run it.
+> **Release artifact:** `dist/OBSBOT4Linux-x86_64.AppImage`, produced only
+> once the floor check below passes. The v0.3.2 release file passed it (Ubuntu
+> 24.04.5) and was also started on an Ubuntu 26.04 GNOME desktop (FUSE mount,
+> main window, `--self-test`). Just `chmod +x` and run it.
 
 ## Build it (one command, on a real desktop)
 
@@ -40,7 +44,8 @@ pinned by name and SHA-256 (`APPROVED_SDK_SONAME` / `APPROVED_SDK_SHA256` in the
 script). It is read from `sdk/old/libdev_v2.1.0_8/linux/x86_64-release/` by
 default, because `sdk/libdev_v2.1.0_8/` now holds the unapproved May re-release;
 `OBSBOT_SDK_ROOT` can point at another copy of the same drop. The build fails
-before compiling if the file is missing or its SHA-256 differs, and later if the
+before compiling if that file, or the `libdev.so` the build links, is missing or
+its SHA-256 differs, and later if the
 binary links another SDK library or any other `libdev.so*` ends up anywhere in
 the AppDir. The log shows `>> SDK library: libdev.so.1.0.3 (approved, sha256
 8c8bc23559e21cd5…)`. The copy inside the AppImage has a different SHA-256
@@ -71,6 +76,7 @@ Change (these enforce the choice):
 Update (they state it as current fact):
 - `qt/packaging/README.md` — this section, and the floor check's search-path rule
 - `docs/INSTALL.md` — the SDK layout (section 1) and the AppImage build (section 3)
+- `README.md` — the source-build SDK folder and the SDK section
 - `docs/dev/RELEASING.md` — the build log line to expect
 - `obsbot4linux` — the launcher's comment on the default folder
 - `qt/README.md` — the build section's default folder
@@ -184,8 +190,9 @@ falls through to a normal start. Bypass: `OBSBOT4LINUX_SKIP_PREFLIGHT=1`.
 Tests: `ctest` runs `tests/test-glibc-ceiling.sh`, `tests/test-apprun.sh`,
 `tests/test-appdir-lib.sh` and `tests/test-floor-check.sh --unit`, and for the
 SDK choice `qt/tests/test-sdk-select.sh`, `tests/test-sdk-pin-refs.sh` (the
-checklist below) and `tests/test-sdk-pin-refs-cases.sh` (both report as skipped outside this
-project's git checkout), and `tests/test-build-sdk-refusal.sh` (the release
+checklist above; reported as skipped outside this project's git checkout),
+`tests/test-sdk-pin-refs-cases.sh` (that checker's own cases, in temporary
+repositories), and `tests/test-build-sdk-refusal.sh` (the release
 build's SDK refusal; skipped without the January drop in `sdk/old/`). The floor
 check's own fixture tests (`tests/test-floor-check.sh --floor`, ctest
 `appimage_floor_loader`) need a floor: set `OBSBOT_FLOOR_ROOT`, otherwise ctest
@@ -207,10 +214,13 @@ GPU/GL stack (`libGL`/`libEGL`/`libGLX`/`libgbm`/`libdrm`) is **deliberately not
 bundled** so the host's GPU driver provides it (bundling it breaks GL context
 creation → `QRhiGles2: Failed to create context` → SIGABRT).
 
-Native Wayland is opt-in (`WITH_WAYLAND=1`), but note `linuxdeploy-plugin-qt` does
-not bundle the wayland-egl graphics-integration plugin, so a native-Wayland build
-can fail with "Failed to load client buffer integration wayland-egl". xcb via
-XWayland is the reliable default.
+Native Wayland is not supported in the AppImage (v0.3.2 ships X11/xcb only).
+`WITH_WAYLAND=1` adds the Wayland plugins, but `linuxdeploy-plugin-qt` does not
+bundle the wayland-egl graphics-integration plugin, so such a build aborts with
+"Failed to load client buffer integration: wayland-egl"; inside an AppImage the
+app also selects xcb unless `OBSBOT_QT_PLATFORM` says otherwise, and the floor
+check would reject the Wayland plugins (its Ubuntu 24.04 system lacks
+`libwayland-cursor`). xcb via XWayland is the supported path.
 
 If a specific GPU/driver still can't create a GL context, force software
 rendering at runtime:
@@ -231,15 +241,13 @@ Override with `OBSBOT4LINUX_CONFIG=/path`.
 `icons/obsbot4linux.svg` (source) + PNGs at 16–512 px, regenerable with
 `python packaging/make_icon.py` (needs Pillow). The coral OBSBOT ring on obsidian.
 
-## Sandbox build note
+## Headless build note
 
-The prebuilt `dist/` AppImage was assembled in a headless CI VM. That box lacks a
-few X11/xcb client libs the Qt `xcb` plugin bundles (`libxcb-cursor.so.0`,
-`libxkbcommon-x11.so.0`, …) — on a **normal desktop these are already installed**,
-so `build-appimage.sh` just works. To reproduce in a headless environment, stage
-the missing libs onto `LD_LIBRARY_PATH` before running (they were pulled from the
-distro's own runtime + the `libxcb-cursor0` package). On a real KDE/GNOME desktop
-you don't need any of that.
+Release builds are made on a desktop. A headless box can lack a few X11/xcb
+client libs the Qt `xcb` plugin links (`libxcb-cursor.so.0`,
+`libxkbcommon-x11.so.0`, …); install them (`libxcb-cursor0`,
+`libxkbcommon-x11-0` on Ubuntu) or stage them onto `LD_LIBRARY_PATH` before
+running. On a normal KDE/GNOME desktop they are already installed.
 
 The build host may run a newer glibc than 2.39 (it is Ubuntu 26.04 today); the
 ceiling check and the floor check are what keep the AppImage within 2.39.

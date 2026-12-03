@@ -41,8 +41,7 @@ the drop is expected. Before v0.3.2 a source build used
 `sdk/libdev_v2.1.0_8/` (since 2026-05 the May drop); a build folder from
 v0.3.1 or earlier switches to the January drop at its next configure, and stops
 there if that drop is missing, until it is in place or `-DSDK_ROOT` selects
-another. A folder configured with `-DSDK_ROOT` (or from a pre-release v0.3.2
-branch) keeps the drop it remembers, with the warning when that is not the
+another. A folder configured with `-DSDK_ROOT` keeps the drop it remembers, with the warning when that is not the
 January build; delete the folder to return to the default. The check runs when
 a build folder is configured. **If you replace SDK files in place** (copy another
 drop over the folder in use), **use a fresh build folder** (delete it, or pass a
@@ -56,8 +55,11 @@ The `sdk/` folder is git-ignored, so it never gets committed or published.
 ## 2. Prebuilt AppImage (easiest)
 
 For 64-bit Linux with **glibc 2.39 or newer**, GCC 14's C++ runtime
-(`libstdc++`) and GLib 2.80 or newer — the baseline of Ubuntu 24.04: Arch/CachyOS
-and other rolling distros, Ubuntu 24.04+, Linux Mint 22+, Debian 13+, Fedora 40+.
+(`libstdc++`) and GLib 2.80 or newer — the baseline of Ubuntu 24.04. It is built
+for Arch/CachyOS and other rolling distros, Ubuntu 24.04+, Linux Mint 22+,
+Debian 13+ and Fedora 40+. **Tested for v0.3.2:** Ubuntu 24.04.5 (the release
+check below) and an Ubuntu 26.04 GNOME desktop; Linux Mint 22.3 and CachyOS
+are awaiting confirmation.
 
 ```sh
 chmod +x OBSBOT4Linux-x86_64.AppImage
@@ -200,7 +202,7 @@ so there is no global SDK install and no `sudo`.
 ### Hardware-free tests
 
 ```sh
-ctest --test-dir qt/build --output-on-failure         # settings/preset persistence
+ctest --test-dir qt/build --output-on-failure         # unit + packaging tests (some skip without the SDK or a floor)
 ./qt/build/obsbot4linux --self-test         # discovery + clean shutdown
 QT_QPA_PLATFORM=offscreen ./qt/build/obsbot4linux   # load the full UI headless
 ```
@@ -254,5 +256,5 @@ options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
 | `OBSBOT4Linux cannot start on this system` — missing system library | Install the package it names (e.g. `glib2` / `libpulse` on Arch). |
 | `OBSBOT4Linux cannot start on this system` — glibc too old | The AppImage needs glibc 2.39+; use a newer distro release or build from source. |
 | `QRhiGles2: Failed to create context` | `QT_QUICK_BACKEND=software ./…AppImage`. |
-| Wants a specific platform | `QT_QPA_PLATFORM=xcb` (or `wayland`) before the binary. |
+| Wants a specific platform | Source build: `QT_QPA_PLATFORM=xcb` (or `wayland`) before the binary. The AppImage always uses xcb (X11, or XWayland on a Wayland desktop). |
 | Preview shows MJPEG warnings | Harmless camera-stream quirks; the app runs `ffplay -loglevel error` to hide them. |
