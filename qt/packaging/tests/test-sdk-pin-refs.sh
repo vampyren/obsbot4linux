@@ -36,14 +36,15 @@ folder_top=${folder%%/libdev*}/
 # Search every tracked file that exists (a file deleted in the working tree
 # names nothing). Any file that cannot be read fails the test: a silent gap in
 # the search would let an unlisted mention pass.
-# A tracked symbolic link is checked by its target text, as git stores it.
+# A tracked symbolic link is checked by its target text (the SDK folder with or
+# without a trailing slash).
 errs=$(mktemp); list=$(mktemp); trap 'rm -f -- "$errs" "$list"' EXIT
 git -C "$REPO" ls-files -z > "$list" || { echo "error: cannot list the tracked files" >&2; exit 2; }
 mapfile -d '' files < "$list"
 present=(); links=()
 for f in "${files[@]}"; do
     if [ -L "$REPO/$f" ]; then
-        readlink -- "$REPO/$f" | grep -q -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "$folder_top" && links+=("$f")
+        readlink -- "$REPO/$f" | grep -q -F -e "$soname" -e "${sha:0:8}" -e "$runpath" -e "${folder_top%/}" && links+=("$f")
     elif [ -e "$REPO/$f" ]; then present+=("$f")
     fi
 done

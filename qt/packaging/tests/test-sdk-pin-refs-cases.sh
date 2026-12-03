@@ -69,7 +69,7 @@ run "$P"
 [ $rc -eq 0 ] && ok "a tracked file deleted in the working tree is skipped" || bad "deleted unlisted" "rc=$rc $out"
 mv "$T/filler-5.txt" "$P/docs/filler-5.txt"
 
-ln -s ../sdk/vault/libdev_x "$P/docs/current-sdk"
+ln -s ../sdk/vault "$P/docs/current-sdk"
 mkdir -p "$P/sdk/vault/libdev_x"
 git -C "$P" add docs/current-sdk && git -C "$P" -c user.name=t -c user.email=t@t commit -qm link
 run "$P"
@@ -77,7 +77,7 @@ run "$P"
     ok "a tracked link to the SDK folder is found by its target" || bad "symlink" "rc=$rc $out"
 git -C "$P" rm -q docs/current-sdk && git -C "$P" -c user.name=t -c user.email=t@t commit -qm unlink
 run "$P"
-[ $rc -eq 0 ] || bad "after removing the link" "rc=$rc $out"
+[ $rc -eq 0 ] && ok "...and passes again once the link is gone" || bad "after removing the link" "rc=$rc $out"
 
 O="$T/other"; mkdir -p "$O/unpacked"; git -C "$O" init -q
 make_project "$O/unpacked"

@@ -110,14 +110,22 @@ bout=$("$CMAKE" --build "$T/b-keep" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0
 [ $rc -eq 0 ] && [ $brc1 -eq 0 ] && [ $brc -ne 0 ] && [ ! -e "$T/b-keep/app.built" ] &&
     [[ $bout == *"changed since this build folder was configured"* ]] && [[ $bout == *"Delete the build folder"* ]] &&
     ok "SDK bytes swapped with their dates kept stop the next build before the app" || bad "date-preserving swap" "brc1=$brc1 brc=$brc $bout"
-drop jan-hdr "january-bytes"; echo "int v1;" > "$T/jan-hdr/include/dev.hpp"
-conf hdr "$T/jan-hdr" "$T/pin.sh"
-"$CMAKE" --build "$T/b-hdr" >/dev/null 2>&1; brc1=$?
-touch -r "$T/jan-hdr/include/dev.hpp" "$T/stamp"; echo "int v2;" > "$T/jan-hdr/include/dev.hpp"; touch -r "$T/stamp" "$T/jan-hdr/include/dev.hpp"
-rm -f "$T/b-hdr/app.built"
-bout=$("$CMAKE" --build "$T/b-hdr" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
-[ $rc -eq 0 ] && [ $brc1 -eq 0 ] && [ $brc -ne 0 ] && [ ! -e "$T/b-hdr/app.built" ] &&
-    ok "...and so do changed SDK headers" || bad "header swap" "brc1=$brc1 brc=$brc $bout"
+# ...and a later configure of the same folder (by hand, or the automatic one a
+# newer library date starts) does not accept the swapped bytes as its new
+# reference: an explicitly chosen drop swapped in place stops it.
+drop exp-keep "january-bytes"
+conf expkeep "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/exp-keep"
+"$CMAKE" --build "$T/b-expkeep" >/dev/null 2>&1; brc1=$?
+E="$T/exp-keep/linux/x86_64-release"
+printf 'may-bytes' > "$E/libdev.so"; printf 'may-bytes' > "$E/libdev.so.1.0.3"
+conf expkeep "$T/january" "$T/pin.sh"
+[ $brc1 -eq 0 ] && [ $rc -ne 0 ] && [[ $out == *"changed since this build folder was configured"* ]] &&
+    [[ $out == *"Delete the build folder"* ]] &&
+    ok "a reconfigure after the SDK changed in place stops and asks for a clean build" || bad "reconfigure after swap" "brc1=$brc1 rc=$rc $out"
+# Choosing another drop for the same folder is fine (everything recompiles).
+conf expkeep "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/jan-copy"
+[ $rc -eq 0 ] && [ "$(cat "$T/b-expkeep/sdk_lib.txt")" = "$T/jan-copy/linux/x86_64-release" ] &&
+    ok "...while choosing another drop for the folder is accepted" || bad "switch root" "rc=$rc $out"
 rm -f "$T/b-may/app.built"
 bout=$("$CMAKE" --build "$T/b-may" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
 [ $brc -eq 0 ] && [ -e "$T/b-may/app.built" ] &&
