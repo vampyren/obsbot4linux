@@ -132,10 +132,8 @@ done < "$LIST"
 # exception: the January SDK's libdev.so.1.0.3 carries exactly this one from
 # OBSBOT's build machine (the build pins OBSBOT's original file by checksum;
 # linuxdeploy then strips it and replaces the empty last entry of its RUNPATH
-# with $ORIGIN). Any other file or entry is refused. Adopting another SDK means
-# changing this line and the file name below, with APPROVED_SDK_* in
-# build-appimage.sh and SDK_RP and the file name in tests/test-floor-check.sh
-# (and the docs listed there).
+# with $ORIGIN). Any other file or entry is refused. Adopting another SDK:
+# see the checklist "Adopting another OBSBOT SDK" in qt/packaging/README.md.
 SDK_BUILD_RUNPATH=/home/qy/workspace/obsbot_device_2026_1_19/obsbot_device/build/rundir/RelWithDebInfo/lib
 # ($ORIGIN, the file's own directory, is fine.)
 for rel in "${!role[@]}"; do

@@ -287,8 +287,9 @@ camera firmware are a matched pair:
    any other `libdev.so*` ends up in the AppDir. It also pins the approved SDK
    (`APPROVED_SDK_SONAME` / `APPROVED_SDK_SHA256`, default drop `sdk/old/`), so
    adopting the May build means changing those lines and following this list.
-   `-DSDK_ROOT` (CMake) picks the drop for source builds, whose default is still
-   `sdk/libdev_v2.1.0_8/` — the May drop.
+   `-DSDK_ROOT` (CMake) picks the drop for source builds; since v0.3.2 its default
+   is the January drop in `sdk/old/` too (`qt/cmake/ObsbotSdk.cmake`), and the May
+   drop is used only when selected explicitly, with a configure warning.
 3. **Consider deleting the retained `libdev.so.1.0.3`** from the drop. That restores the safety
    net: a stale binary then fails loudly instead of loading a four-month-old library.
 4. **Re-test gesture control on hardware** — the only command this app sends whose ID moved.

@@ -1,7 +1,8 @@
 # OBSBOT Tiny 3 Command Center — Qt 6 / QML build.
 #
-# Repo-local SDK: links the vendored libdev.so from ../sdk/libdev_v2.1.0_8 with an
-# rpath pointing at that directory. No global SDK install, no sudo. The launcher
+# Repo-local SDK: links the vendored libdev.so (by default the January 2026 drop
+# in ../sdk/old/libdev_v2.1.0_8, the SDK the releases ship) with an rpath
+# pointing at that directory. No global SDK install, no sudo. The launcher
 # script also exports LD_LIBRARY_PATH as a belt-and-braces fallback.
 cmake_minimum_required(VERSION 3.21)
 
@@ -12,16 +13,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
 # ---- Vendored OBSBOT SDK (repo-local) --------------------------------------
-# Override with -DSDK_ROOT=… to build against another SDK drop (e.g. the
-# January build kept in sdk/old/ — see docs/dev/SDK_REDROP_2026-05.md).
-set(SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/libdev_v2.1.0_8"
-    CACHE PATH "OBSBOT SDK root (contains include/ and linux/x86_64-release/)")
-set(SDK_INC  "${SDK_ROOT}/include")
-set(SDK_LIB  "${SDK_ROOT}/linux/x86_64-release")
-
-if(NOT EXISTS "${SDK_LIB}/libdev.so")
-    message(FATAL_ERROR "libdev.so not found at ${SDK_LIB} — is the repo-local SDK present?")
-endif()
+# Default: the January 2026 build the releases ship, kept in sdk/old/ because
+# sdk/libdev_v2.1.0_8/ now holds OBSBOT's May re-release. Another drop is used
+# only when chosen with -DSDK_ROOT=… (cmake/ObsbotSdk.cmake explains and checks).
+set(OBSBOT_SDK_DEFAULT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/old/libdev_v2.1.0_8")
+set(OBSBOT_SDK_PIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/packaging/build-appimage.sh")
+include(cmake/ObsbotSdk.cmake)
 
 # ---- Qt 6 ------------------------------------------------------------------
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Quick Gui Qml QuickControls2 Multimedia)
@@ -86,7 +83,8 @@ target_link_libraries(obsbot4linux PRIVATE
     pthread
 )
 
-# Repo-local runtime linking: find libdev.so.1 (SONAME) from the vendored dir.
+# Repo-local runtime linking: find the SDK's SONAME (libdev.so.1.0.3 for the
+# January build) in the vendored dir.
 set_target_properties(obsbot4linux PROPERTIES
     BUILD_WITH_INSTALL_RPATH FALSE
     BUILD_RPATH   "${SDK_LIB}"
@@ -124,10 +122,15 @@ if(BUILD_TESTS)
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-apprun.sh)
     add_test(NAME appimage_appdir_lib
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-appdir-lib.sh)
+    add_test(NAME sdk_select
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-sdk-select.sh ${CMAKE_COMMAND})
+    add_test(NAME sdk_pin_refs
+             COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-sdk-pin-refs.sh)
+    set_tests_properties(sdk_pin_refs PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     add_test(NAME appimage_floor_parse
              COMMAND ${BASH_PROGRAM} ${CMAKE_CURRENT_SOURCE_DIR}/packaging/tests/test-floor-check.sh --unit)
     set_tests_properties(appimage_glibc_ceiling appimage_apprun_preflight appimage_appdir_lib
-                         appimage_floor_parse PROPERTIES TIMEOUT 60)
+                         appimage_floor_parse sdk_select PROPERTIES TIMEOUT 60)
     # The loader check itself, against Ubuntu 24.04 (packaging/floor/README.md):
     # OBSBOT_FLOOR_ROOT unset → SKIPPED; set but not a directory, or bwrap/X11/GLib
     # development files missing → FAILED.

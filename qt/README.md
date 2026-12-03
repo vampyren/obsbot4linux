@@ -58,8 +58,10 @@ cmake --build qt/build -j
 ./qt/build/obsbot4linux      # run directly (set LD_LIBRARY_PATH — see launcher)
 ```
 
-The build links `../sdk/libdev_v2.1.0_8/linux/x86_64-release/libdev.so` with an
-rpath to that directory — **no global SDK install, no sudo**.
+The build links the SDK's `libdev.so` with an rpath to its directory — by default
+the January 2026 drop in `../sdk/old/libdev_v2.1.0_8/`, the SDK the releases ship;
+`-DSDK_ROOT=…` selects another drop deliberately (see `../docs/INSTALL.md` §1) —
+**no global SDK install, no sudo**.
 
 ## Run
 

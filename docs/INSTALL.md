@@ -8,26 +8,38 @@ requirement, the prebuilt AppImage, building from source, and troubleshooting.
 ## 1. The OBSBOT SDK (required, not included)
 
 This app links OBSBOT's proprietary **`libdev`** SDK. It is **not** distributed
-with this repository — you must obtain it from OBSBOT and place it under `sdk/`:
+with this repository — you must obtain it from OBSBOT and place it under `sdk/`.
+
+The releases use the **January 2026** build of the SDK (`libdev.so.1.0.3`), and
+so does a build from source by default. It is expected here:
 
 ```
 sdk/
-└── libdev_v2.1.0_8/
-    ├── include/            # dev/dev.hpp, dev/devs.hpp, util/comm.hpp
-    └── linux/
-        └── x86_64-release/
-            ├── libdev.so
-            ├── libdev.so.1
-            └── libdev.so.1.0.3
+└── old/
+    └── libdev_v2.1.0_8/
+        ├── include/            # dev/dev.hpp, dev/devs.hpp, util/comm.hpp
+        └── linux/
+            └── x86_64-release/
+                ├── libdev.so
+                ├── libdev.so.1
+                └── libdev.so.1.0.3
 ```
 
-The build expects `sdk/libdev_v2.1.0_8/linux/x86_64-release/libdev.so`. If your
-SDK version directory is named differently, either rename it to
-`libdev_v2.1.0_8` or point the build at it:
+OBSBOT later re-released the SDK under the same `libdev_v2.1.0_8` name with a
+different library (May 2026, `libdev.so.1.0.0`), which this project has not
+adopted (`docs/dev/SDK_REDROP_2026-05.md`). If you only have that drop, or keep
+the January one elsewhere, point the build at it explicitly:
 
 ```sh
-cmake -S qt -B qt/build -DSDK_ROOT=/absolute/path/to/your/libdev_dir
+cmake -S qt -B qt/build -DSDK_ROOT=/absolute/path/to/libdev_v2.1.0_8
 ```
+
+The configure step names the SDK it uses: `OBSBOT SDK: the January 2026 build
+the releases ship`, or a warning that the chosen drop is not that build. Without
+the January drop in its place and without `-DSDK_ROOT`, it stops and says where
+the drop is expected. A build folder configured before v0.3.2 remembers the old
+default, `sdk/libdev_v2.1.0_8/` (the May drop): the warning says so; delete that
+folder, or pass `-DSDK_ROOT`, to switch.
 
 The `sdk/` folder is git-ignored, so it never gets committed or published.
 
@@ -91,12 +103,33 @@ plugin xcb" error instead; `QT_DEBUG_PLUGINS=1` names the missing library. A
 library needed only by an optional feature's plugin is reported by Qt when that
 feature is first used.)
 
-**FUSE note:** AppImages mount via FUSE2. If your distro only ships FUSE3 and you
-get a mount error, either install FUSE2 (`sudo pacman -S fuse2` on Arch) or run:
+**Starting it, and FUSE.** Make the file executable and start it directly:
+`chmod +x OBSBOT4Linux-x86_64.AppImage`, then `./OBSBOT4Linux-x86_64.AppImage`
+(or double-click it). It mounts itself through FUSE. It does **not** need the old
+FUSE 2 library (`libfuse2`): it only needs the FUSE mount helper, `fusermount3`
+(package `fuse3`) or `fusermount`, which desktop installs normally have, and
+`/dev/fuse`. Verified on Ubuntu 26.04 (fuse3 3.18): it mounted with only
+`fusermount3` available, and the app opened its window; with no mount helper at
+all it stops with `No suitable fusermount binary found on the $PATH`.
+(Not yet tried on a real Ubuntu 24.04 or Mint desktop.)
 
-```sh
-./OBSBOT4Linux-x86_64.AppImage --appimage-extract-and-run
-```
+If mounting fails (that message, `Cannot mount AppImage, please check your FUSE
+setup`, or a container or sandbox without FUSE):
+- install the helper: `sudo apt install fuse3` (Debian/Ubuntu/Mint),
+  `sudo pacman -S fuse3` (Arch/CachyOS), `sudo dnf install fuse3` (Fedora);
+- or run it without FUSE: it unpacks itself to a temporary folder each time
+  and starts from there (verified: no mount helper is used, the self-test runs):
+
+  ```sh
+  ./OBSBOT4Linux-x86_64.AppImage --appimage-extract-and-run
+  ```
+
+- or unpack it once and start the unpacked copy:
+
+  ```sh
+  ./OBSBOT4Linux-x86_64.AppImage --appimage-extract    # creates ./squashfs-root
+  ./squashfs-root/AppRun
+  ```
 
 **GL fallback:** if a specific GPU/driver can't create an OpenGL context, force
 software rendering:
@@ -151,8 +184,8 @@ cmake --build qt/build -j
 ./qt/build/obsbot4linux
 ```
 
-The binary is linked with an rpath to `sdk/.../libdev.so`, so there is no global
-SDK install and no `sudo`.
+The binary is linked with an rpath to the SDK drop CMake selected (section 1),
+so there is no global SDK install and no `sudo`.
 
 ### Hardware-free tests
 
@@ -179,8 +212,8 @@ The AppImage build accepts **only the SDK the releases ship**: the January 2026
 drop, whose `libdev.so.1.0.3` it checks by SHA-256. It looks for that drop in
 `sdk/old/libdev_v2.1.0_8/` (or wherever `OBSBOT_SDK_ROOT` points) and stops
 with an error for any other SDK, including the newer May 2026 drop OBSBOT
-currently distributes under the same `libdev_v2.1.0_8` name. Without the
-January drop, build and run from source as in the sections above. Details and
+currently distributes under the same `libdev_v2.1.0_8` name. With only the May
+drop, build and run from source with `-DSDK_ROOT` (section 1). Details and
 options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
 
 ---
@@ -202,9 +235,10 @@ options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
 
 | Symptom | Fix |
 |---|---|
-| `libdev.so not found` at configure | Place the SDK under `sdk/` (section 1) or pass `-DSDK_ROOT=…`. |
+| `The January 2026 OBSBOT SDK … was not found` at configure | Place the January drop in `sdk/old/libdev_v2.1.0_8/` (section 1), or select another drop with `-DSDK_ROOT=…`. |
+| `libdev.so not found at …` at configure | The folder given with `-DSDK_ROOT` has no `linux/x86_64-release/libdev.so`; check the path. |
 | Camera not detected (`--self-test` says NO DEVICE) | Check USB; ensure you're in the `video` group; close other apps holding the camera. |
-| AppImage won't mount | Install FUSE2 or use `--appimage-extract-and-run`. |
+| AppImage won't mount (`Cannot mount AppImage` / `No suitable fusermount binary`) | Install `fuse3` (it needs the `fusermount3` helper, not libfuse2), or run it with `--appimage-extract-and-run` (section 2). |
 | `OBSBOT4Linux cannot start on this system` — missing system library | Install the package it names (e.g. `glib2` / `libpulse` on Arch). |
 | `OBSBOT4Linux cannot start on this system` — glibc too old | The AppImage needs glibc 2.39+; use a newer distro release or build from source. |
 | `QRhiGles2: Failed to create context` | `QT_QUICK_BACKEND=software ./…AppImage`. |

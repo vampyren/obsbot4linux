@@ -6,8 +6,10 @@
 # It configures on first run and (incrementally) builds the Qt app with CMake on
 # EVERY run — a no-op when nothing changed, but it means `git pull && ./obsbot4linux`
 # always runs the code you just pulled (a stale binary once shipped an old UI).
-# The binary carries a repo-local rpath to the vendored SDK; we also export
-# LD_LIBRARY_PATH as a fallback. No global SDK install, no sudo.
+# The binary carries a repo-local rpath to the SDK drop CMake selected (by
+# default the January 2026 build in sdk/old/; see qt/cmake/ObsbotSdk.cmake); we
+# also export that same directory in LD_LIBRARY_PATH as a fallback. No global
+# SDK install, no sudo.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -18,7 +20,6 @@ cd "$SCRIPT_DIR"
 
 QT_DIR="$SCRIPT_DIR/qt"
 BUILD_DIR="$QT_DIR/build"
-SDK_LIB="$SCRIPT_DIR/sdk/libdev_v2.1.0_8/linux/x86_64-release"
 BIN="$BUILD_DIR/obsbot4linux"
 
 if ! command -v cmake >/dev/null 2>&1; then
@@ -33,7 +34,14 @@ fi
 # change (code or QML, which is compiled into the binary) is never silently stale.
 cmake --build "$BUILD_DIR" -j
 
-export LD_LIBRARY_PATH="$SDK_LIB:${LD_LIBRARY_PATH:-}"
+# The SDK directory the build was configured with (never a hard-coded drop:
+# LD_LIBRARY_PATH is searched before the binary's own rpath).
+SDK_ROOT=$(sed -n 's/^SDK_ROOT:PATH=//p' "$BUILD_DIR/CMakeCache.txt")
+if [ -z "$SDK_ROOT" ]; then
+    echo "error: no SDK_ROOT in $BUILD_DIR/CMakeCache.txt; delete $BUILD_DIR and run again." >&2
+    exit 1
+fi
+export LD_LIBRARY_PATH="$SDK_ROOT/linux/x86_64-release:${LD_LIBRARY_PATH:-}"
 
 # Prefer native Wayland; fall back to xcb if the Wayland platform plugin is
 # unavailable. Respect an explicit override (e.g. QT_QPA_PLATFORM=xcb).

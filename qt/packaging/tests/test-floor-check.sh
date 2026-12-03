@@ -163,7 +163,7 @@ int ctx_sym(void) { return 1; }
 int qctx(void) { return needsctx(); }
 EOF
 GLIB_FLAGS=$(pkg-config --cflags --libs gio-2.0) || { echo "error: pkg-config cannot give the GLib (gio-2.0) build flags" >&2; exit 2; }
-cc_() { "$CC" "$@" || { echo "cannot compile fixture: $*"; exit 2; }; }
+cc_() { "$CC" "$@" || { echo "error: cannot compile fixture: $*" >&2; exit 2; }; }
 L="$T/link"; mkdir -p "$L" "$L/c243"
 # free_sized at GLIBC_2.43, whatever the build host's own libc: a link-time
 # stand-in for libc.so.6 that defines just that version (never shipped).

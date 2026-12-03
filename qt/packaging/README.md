@@ -46,12 +46,52 @@ the AppDir. The log shows `>> SDK library: libdev.so.1.0.3 (approved, sha256
 8c8bc23559e21cd5…)`. The copy inside the AppImage has a different SHA-256
 (`f7ef6d6f…`): linuxdeploy strips its debug information and
 replaces the empty last entry of its library search path (RUNPATH) with
-`$ORIGIN`; the code is the approved build's. Adopting a different
-SDK means changing those two pinned lines on purpose, and the SDK's file name
-and build search path (`SDK_BUILD_RUNPATH`) in `floor-check.sh` and
-`SDK_RP` and the file name in `tests/test-floor-check.sh`, and the docs that
-quote the file name or checksum (this section, `docs/INSTALL.md`,
-`docs/dev/RELEASING.md`).
+`$ORIGIN`; the code is the approved build's.
+
+Builds from source (CMake, and the repo-root `./obsbot4linux` launcher) use the
+same January drop by default; `-DSDK_ROOT=…` selects another drop on purpose,
+and the configure output then warns that it is not the release SDK
+(`qt/cmake/ObsbotSdk.cmake`, which reads the checksum from this script).
+
+#### Adopting another OBSBOT SDK
+A deliberate change: first record the decision (as `docs/dev/SDK_REDROP_2026-05.md`
+§9 did). Every tracked file that names the current SDK's file name, checksum,
+build-machine search path or default folder is listed below;
+`tests/test-sdk-pin-refs.sh` (run by `ctest`) fails if a file names them
+without being listed here, or if a listed file is gone.
+
+<!-- sdk-pin-refs:start -->
+Change (these enforce the choice):
+- `qt/packaging/build-appimage.sh` — `APPROVED_SDK_SONAME`, `APPROVED_SDK_SHA256` (the only copy of the checksum; CMake reads it from here) and `SDK_ROOT_DEFAULT`, the drop's folder
+- `qt/CMakeLists.txt` — `OBSBOT_SDK_DEFAULT_ROOT`, the source-build default
+- `qt/packaging/floor-check.sh` — `SDK_BUILD_RUNPATH` (read the new file's own RUNPATH with `readelf -d`) and the file name in its exception
+- `qt/packaging/tests/test-floor-check.sh` — `SDK_RP` and the file name
+
+Update (they state it as current fact):
+- `qt/packaging/README.md` — this section, and the floor check's search-path rule
+- `docs/INSTALL.md` — the SDK layout (section 1) and the AppImage build (section 3)
+- `docs/dev/RELEASING.md` — the build log line to expect
+- `obsbot4linux` — the launcher's comment on the default folder
+- `qt/README.md` — the build section's default folder
+
+Use the name only as a sample (no change needed):
+- `qt/packaging/tests/test-appdir-lib.sh`
+- `qt/tests/test-sdk-select.sh`
+
+Historical records (leave as written):
+- `docs/dev/SDK_REDROP_2026-05.md`
+- `docs/dev/SDK_PROBE_REPORT.md`
+- `docs/dev/GUI_POC_REPORT.md`
+
+Older prototypes, not shipped (update only if they are revived):
+- `gui/README.md`
+- `gui/Makefile`
+- `sdk-probe/README.md`
+- `sdk-probe/Makefile`
+- `sdk-probe/CMakeLists.txt`
+<!-- sdk-pin-refs:end -->
+
+The release notes (drafted outside the repository) also name the SDK.
 
 ### Runtime ceilings and host libraries (issue #15)
 Every bundled ELF must run on **glibc 2.39** (`GLIBC_CEILING` in the script) and
