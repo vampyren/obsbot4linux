@@ -66,6 +66,7 @@ Change (these enforce the choice):
 - `qt/CMakeLists.txt` — `OBSBOT_SDK_DEFAULT_ROOT`, the source-build default
 - `qt/packaging/floor-check.sh` — `SDK_BUILD_RUNPATH` (read the new file's own RUNPATH with `readelf -d`) and the file name in its exception
 - `qt/packaging/tests/test-floor-check.sh` — `SDK_RP` and the file name
+- `qt/cmake/ObsbotSdk.cmake` — its messages name the January 2026 build (the checksum and file name it reads from `build-appimage.sh`)
 
 Update (they state it as current fact):
 - `qt/packaging/README.md` — this section, and the floor check's search-path rule
@@ -76,7 +77,7 @@ Update (they state it as current fact):
 
 Use the name only as a sample (no change needed):
 - `qt/packaging/tests/test-appdir-lib.sh`
-- `qt/tests/test-sdk-select.sh`
+- `qt/tests/test-sdk-select.sh` (its expected messages follow `ObsbotSdk.cmake`'s)
 
 Historical records (leave as written):
 - `docs/dev/SDK_REDROP_2026-05.md`

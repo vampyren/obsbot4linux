@@ -15,11 +15,18 @@ pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "ok   - $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL - $1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
 
-# Stand-in drops: "january" holds the pinned bytes, "may" other bytes.
-drop() { mkdir -p "$T/$1/linux/x86_64-release" "$T/$1/include"; printf '%s' "$2" > "$T/$1/linux/x86_64-release/libdev.so"; }
+# Stand-in drops: libdev.so (linked) and libdev.so.1.0.3 (loaded at run time).
+# "january" holds the pinned bytes in both, "may" other bytes in both; "mixed"
+# has the pinned libdev.so but another libdev.so.1.0.3.
+drop() {
+    mkdir -p "$T/$1/linux/x86_64-release" "$T/$1/include"
+    printf '%s' "$2" > "$T/$1/linux/x86_64-release/libdev.so"
+    printf '%s' "${3:-$2}" > "$T/$1/linux/x86_64-release/libdev.so.1.0.3"
+}
 drop january "january-bytes"
 drop may "may-bytes"
 drop jan-copy "january-bytes"
+drop mixed "january-bytes" "other-bytes"
 PIN_SHA=$(printf '%s' january-bytes | sha256sum | cut -d' ' -f1)
 printf '#!/bin/sh\nAPPROVED_SDK_SONAME=libdev.so.1.0.3\nAPPROVED_SDK_SHA256=%s\n' "$PIN_SHA" > "$T/pin.sh"
 mkdir -p "$T/proj"
@@ -58,8 +65,23 @@ conf missing "$T/no-such-drop" "$T/pin.sh"
     ok "a missing January drop stops with where to put it and how to choose another" || bad "missing default" "rc=$rc $out"
 
 conf wrongbytes "$T/may" "$T/pin.sh"
-[ $rc -ne 0 ] && [[ $out == *"is not the January 2026 build"* ]] && [[ $out == *"expected sha256 $PIN_SHA"* ]] &&
+[ $rc -ne 0 ] && [[ $out == *"does not hold the January 2026 build"* ]] && [[ $out == *"with sha256 $PIN_SHA"* ]] &&
     ok "other bytes in the default location stop the configure" || bad "wrong bytes at default" "rc=$rc $out"
+
+conf mixeddef "$T/mixed" "$T/pin.sh"
+[ $rc -ne 0 ] && [[ $out == *"does not hold the January 2026 build"* ]] &&
+    ok "a pinned libdev.so with another run-time file (libdev.so.1.0.3) is not the January build" || bad "mixed at default" "rc=$rc $out"
+conf mixedexp "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/mixed"
+[ $rc -eq 0 ] && [[ $out == *"is not the January 2026 build the releases ship"* ]] &&
+    ok "...and chosen explicitly, it gets the warning" || bad "mixed explicit" "rc=$rc $out"
+
+# A later build re-runs the check when the pin changes (CMAKE_CONFIGURE_DEPENDS).
+cp "$T/pin.sh" "$T/pin2.sh"
+conf rerun "$T/january" "$T/pin2.sh"
+printf '#!/bin/sh\nAPPROVED_SDK_SONAME=libdev.so.1.0.3\nAPPROVED_SDK_SHA256=%s\n' "$(printf x | sha256sum | cut -d' ' -f1)" > "$T/pin2.sh"
+bout=$("$CMAKE" --build "$T/b-rerun" 2>&1 | tr -s ' \n' '  '); brc=${PIPESTATUS[0]}
+[ $rc -eq 0 ] && [ $brc -ne 0 ] && [[ $bout == *"does not hold the January 2026 build"* ]] &&
+    ok "a changed pin makes the next build re-run the check" || bad "rerun on pin change" "rc=$rc brc=$brc $bout"
 
 conf missingother "$T/january" "$T/pin.sh" -DSDK_ROOT="$T/nowhere"
 [ $rc -ne 0 ] && [[ $out == *"libdev.so not found at $T/nowhere/linux/x86_64-release"* ]] &&
@@ -79,13 +101,27 @@ conf realpin "$T/no-such-drop" "$REAL_PIN"
 # with a stand-in cmake (no-op) and a stand-in app that prints LD_LIBRARY_PATH.
 L="$T/repo"; mkdir -p "$L/qt/build" "$T/bin"
 cp -- "$LAUNCHER" "$L/obsbot4linux"
-printf '#!/bin/sh\nexit 0\n' > "$T/bin/cmake"
+# The stand-in cmake records a configure (-S) and otherwise does nothing.
+printf '#!/bin/sh\n[ "$1" = -S ] && echo configured >> %q\nexit 0\n' "$T/configured" > "$T/bin/cmake"
+touch "$L/qt/build/Makefile"
 printf '#!/bin/sh\necho "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"\n' > "$L/qt/build/obsbot4linux"
 chmod 755 "$T/bin/cmake" "$L/qt/build/obsbot4linux" "$L/obsbot4linux"
 printf 'SDK_ROOT:PATH=%s\n' "$T/january" > "$L/qt/build/CMakeCache.txt"
 lout=$(PATH="$T/bin:$PATH" LD_LIBRARY_PATH= "$L/obsbot4linux" 2>&1); lrc=$?
-[ $lrc -eq 0 ] && [[ $lout == "LD_LIBRARY_PATH=$T/january/linux/x86_64-release:" ]] &&
-    ok "the launcher puts the configured drop on LD_LIBRARY_PATH" || bad "launcher" "rc=$lrc $lout"
+[ $lrc -eq 0 ] && [[ $lout == "LD_LIBRARY_PATH=$T/january/linux/x86_64-release" ]] && [ ! -e "$T/configured" ] &&
+    ok "the launcher puts the configured drop on LD_LIBRARY_PATH, with no empty entry" || bad "launcher" "rc=$lrc $lout"
+lout=$(PATH="$T/bin:$PATH" LD_LIBRARY_PATH=/x "$L/obsbot4linux" 2>&1); lrc=$?
+[ $lrc -eq 0 ] && [[ $lout == "LD_LIBRARY_PATH=$T/january/linux/x86_64-release:/x" ]] &&
+    ok "...ahead of an existing LD_LIBRARY_PATH" || bad "launcher existing path" "rc=$lrc $lout"
+printf 'SDK_ROOT:STRING=%s\n' "$T/may" > "$L/qt/build/CMakeCache.txt"
+lout=$(PATH="$T/bin:$PATH" LD_LIBRARY_PATH= "$L/obsbot4linux" 2>&1); lrc=$?
+[ $lrc -eq 0 ] && [[ $lout == "LD_LIBRARY_PATH=$T/may/linux/x86_64-release" ]] &&
+    ok "...whatever type the cache gave SDK_ROOT" || bad "launcher typed cache" "rc=$lrc $lout"
+rm -f "$L/qt/build/Makefile"
+lout=$(PATH="$T/bin:$PATH" LD_LIBRARY_PATH= "$L/obsbot4linux" 2>&1); lrc=$?
+[ $lrc -eq 0 ] && [ -s "$T/configured" ] &&
+    ok "the launcher configures again when an earlier configure left no build files" || bad "launcher reconfigure" "rc=$lrc $lout"
+touch "$L/qt/build/Makefile"
 printf 'OTHER:STRING=x\n' > "$L/qt/build/CMakeCache.txt"
 lout=$(PATH="$T/bin:$PATH" "$L/obsbot4linux" 2>&1); lrc=$?
 [ $lrc -ne 0 ] && [[ $lout == *"no SDK_ROOT in"* ]] && ok "...and stops if the build has none" || bad "launcher no root" "rc=$lrc $lout"

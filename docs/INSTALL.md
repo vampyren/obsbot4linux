@@ -37,9 +37,10 @@ cmake -S qt -B qt/build -DSDK_ROOT=/absolute/path/to/libdev_v2.1.0_8
 The configure step names the SDK it uses: `OBSBOT SDK: the January 2026 build
 the releases ship`, or a warning that the chosen drop is not that build. Without
 the January drop in its place and without `-DSDK_ROOT`, it stops and says where
-the drop is expected. A build folder configured before v0.3.2 remembers the old
-default, `sdk/libdev_v2.1.0_8/` (the May drop): the warning says so; delete that
-folder, or pass `-DSDK_ROOT`, to switch.
+the drop is expected. Before v0.3.2 a source build used
+`sdk/libdev_v2.1.0_8/` (since 2026-05 the May drop); an existing build folder
+switches to the January drop at its next configure, and stops there if that
+drop is missing, until it is in place or `-DSDK_ROOT` selects another.
 
 The `sdk/` folder is git-ignored, so it never gets committed or published.
 
