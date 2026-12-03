@@ -47,7 +47,9 @@ This AppImage bundles OBSBOT's proprietary `libdev.so` SDK for out-of-the-box co
    `sdk/` is not in git: first put the January SDK drop in
    `sdk/old/libdev_v2.1.0_8/` (or point `OBSBOT_SDK_ROOT` at it), then run
    `OBSBOT_FLOOR_ROOT=<floor>/rootfs qt/packaging/build-appimage.sh`
-   (the floor: `qt/packaging/floor/README.md`). Record the commit
+   (the floor: `qt/packaging/floor/README.md`). Every run of the script first
+   removes the AppImage in `dist/`: copy the release file elsewhere before any
+   later build. Record the commit
    (`git rev-parse HEAD`, with `git status` clean) together with the AppImage's
    SHA-256 (`sha256sum`): the displayed version alone does not identify the
    commit, since several commits carry the same version. Check that the build
@@ -55,7 +57,8 @@ This AppImage bundles OBSBOT's proprietary `libdev.so` SDK for out-of-the-box co
    - `>> SDK library: libdev.so.1.0.3 (approved, sha256 8c8bc23559e21cd5…)`: the
      script pins the approved SDK (the January build, decision 2026-09-06; see
      `docs/dev/SDK_REDROP_2026-05.md` §9), reads it from
-     `sdk/old/libdev_v2.1.0_8/` and fails on anything else;
+     `sdk/old/libdev_v2.1.0_8/` and fails on anything else (it checks the
+     `libdev.so` it links as well);
    - `glibc ceiling check OK`;
    - `>> loader check OK`, `>> launch OK` and `>> floor check OK` (the program
      and every plugin loaded, and the app opened its window, on Ubuntu 24.04;

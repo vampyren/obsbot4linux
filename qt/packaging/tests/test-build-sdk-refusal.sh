@@ -10,8 +10,11 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PKG=$(CDPATH= cd -- "$HERE/.." && pwd)
 REPO=$(CDPATH= cd -- "$PKG/../.." && pwd)
 soname=$(sed -n 's/^APPROVED_SDK_SONAME=//p' "$PKG/build-appimage.sh")
-JAN="$REPO/sdk/old/libdev_v2.1.0_8/linux/x86_64-release/$soname"
-[ -f "$JAN" ] || { echo "SKIP: the January SDK drop is not in sdk/old/"; exit 77; }
+folder=$(sed -n 's|^SDK_ROOT_DEFAULT="\$REPO/\(.*\)"$|\1|p' "$PKG/build-appimage.sh")
+[ -n "$soname" ] && [ -n "$folder" ] ||
+    { echo "error: cannot read APPROVED_SDK_SONAME or SDK_ROOT_DEFAULT from build-appimage.sh" >&2; exit 1; }
+JAN="$REPO/$folder/linux/x86_64-release/$soname"
+[ -f "$JAN" ] || { echo "SKIP: the approved SDK drop is not in $folder"; exit 77; }
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
 pass=0; fail=0
@@ -24,8 +27,11 @@ cp -- "$JAN" "$T/drop/linux/x86_64-release/$soname"
 printf 'not-the-january-libdev' > "$T/drop/linux/x86_64-release/libdev.so"
 echo old > "$T/repo/dist/OBSBOT4Linux-x86_64.AppImage"
 echo old > "$T/repo/dist/OBSBOT4Linux-x86_64-UNCHECKED.AppImage"
+# Should the refusal ever break, the copy fails fast instead of downloading
+# the packaging tools: no curl or wget works here.
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/curl"; cp "$T/bin/curl" "$T/bin/wget"; chmod 755 "$T/bin/curl" "$T/bin/wget"
 
-out=$(OBSBOT_SDK_ROOT="$T/drop" QMAKE=/nonexistent/qmake bash "$T/repo/qt/packaging/build-appimage.sh" 2>&1); rc=$?
+out=$(PATH="$T/bin:$PATH" OBSBOT_SDK_ROOT="$T/drop" QMAKE=/nonexistent/qmake bash "$T/repo/qt/packaging/build-appimage.sh" 2>&1); rc=$?
 [ $rc -ne 0 ] && [[ $out == *"/libdev.so is not the approved OBSBOT SDK build"* ]] &&
     [[ $out != *"using qmake"* ]] && [ ! -e "$T/repo/qt/build-appimage" ] &&
     ok "a drop with the approved run-time file but another libdev.so is refused before building" ||

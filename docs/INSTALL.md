@@ -219,10 +219,12 @@ prunes host GL/X11 libraries so the target's own drivers are used. With neither
 variable set, the build stops after packing and leaves the `…-UNCHECKED` file.
 
 The AppImage build accepts **only the SDK the releases ship**: the January 2026
-drop, whose `libdev.so.1.0.3` it checks by SHA-256. It looks for that drop in
+drop, whose `libdev.so.1.0.3` (the file the app loads) and `libdev.so` (the file
+the build links) must both match its SHA-256. It looks for that drop in
 `sdk/old/libdev_v2.1.0_8/` (or wherever `OBSBOT_SDK_ROOT` points) and stops
 with an error for any other SDK, including the newer May 2026 drop OBSBOT
-currently distributes under the same `libdev_v2.1.0_8` name. With only the May
+currently distributes under the same `libdev_v2.1.0_8` name. Each run first
+removes any earlier AppImage in `dist/`, so copy one you want to keep. With only the May
 drop, build and run from source with `-DSDK_ROOT` (section 1). Details and
 options (e.g. `WITH_WAYLAND=1`): `qt/packaging/README.md`.
 
