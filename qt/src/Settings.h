@@ -19,8 +19,22 @@ struct PresetData {
     double pan = 0.0;   // yaw   (degrees)
     double tilt = 0.0;  // pitch (degrees)
     double zoom = 1.0;  // 1.0–2.0
-    int fov = 0;        // FovType index (0=86,1=78,2=65), -1 = unknown/device
+    int fov = 0;        // FovType index (0=86,1=78,2=65)
+    bool aiTrack = false;
+    int framing = 0;    // 0=Full, 1=Upper, 2=Close-up
 };
+
+struct HwPresetInfo {
+    int index = -1;
+    bool set = false;
+    QString name;
+    double pitch = 0.0;
+    double yaw = 0.0;
+    double zoom = 1.0;
+    bool aiTrack = false;
+    int framing = 0;
+};
+Q_DECLARE_METATYPE(HwPresetInfo)
 
 // One flat, serialisable settings blob. Defaults here are the app defaults used
 // on first run (no config file yet).

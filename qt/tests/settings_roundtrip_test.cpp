@@ -74,6 +74,8 @@ int main(int argc, char **argv) {
     s.presets[1].tilt = 12.0;
     s.presets[1].zoom = 1.30;
     s.presets[1].fov = 1;
+    s.presets[1].aiTrack = true;
+    s.presets[1].framing = 2;
     CHECK(Settings::save(s));
     // Guard: the save MUST have landed at the override path. If this fails the
     // env override is broken and the test would be touching the user's real
@@ -96,6 +98,8 @@ int main(int argc, char **argv) {
     CHECK(r.presets[1].tilt == 12.0);
     CHECK(r.presets[1].zoom == 1.30);
     CHECK(r.presets[1].fov == 1);
+    CHECK(r.presets[1].aiTrack == true);
+    CHECK(r.presets[1].framing == 2);
     CHECK(r.presets[0].set == false);
     CHECK(r.presets[2].set == false);
 

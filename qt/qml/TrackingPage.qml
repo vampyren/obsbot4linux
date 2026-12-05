@@ -85,6 +85,16 @@ RowLayout {
                     checked: cam.faceFocus
                     onToggled: (c) => cam.setFaceFocus(c)
                 }
+
+                SectionLabel { text: "Framing Target" }
+                Segmented {
+                    Layout.fillWidth: true
+                    options: ["Full body", "Upper body", "Close-up"]
+                    currentIndex: cam.framing
+                    enabled: cam.connected && cam.capAi
+                    onSelected: (idx) => cam.setFraming(idx)
+                }
+
                 Text {
                     text: "AI Track is the tracking mode: the camera follows a person and keeps their face framed (LED turns blue; manual PTZ is blocked while it's on). "
                         + "Face autofocus just biases focus toward faces — it's independent of tracking and does NOT move the gimbal or the LED, so its effect is subtle. "

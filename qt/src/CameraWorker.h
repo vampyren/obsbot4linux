@@ -14,6 +14,8 @@
 #include <atomic>
 #include <memory>
 
+#include "Settings.h"
+
 class Device;
 class QTimer;
 
@@ -55,8 +57,9 @@ public slots:
     void cmdSetMicSleep(bool on);
     void cmdSetImage(const QString &param, int value); // brightness/contrast/saturation/sharpness (0–100)
     void cmdReadImageParams();                         // read current image params on connect
-    void cmdPresetCapture(int idx);
-    void cmdPresetGo(int idx, double pitch, double yaw, double zoom, int fov, double speed);
+    void cmdPresetCapture(int idx, int fov, bool aiTrack, int framing);
+    void cmdPresetClear(int idx);
+    void cmdPresetGo(int idx, double pitch, double yaw, double zoom, int fov, bool aiTrack, int framing, double speed);
 
     // VELOCITY (hold-to-move) PTZ — gated behind four safety stops, per the
     // design handoff: stop-on-release (caller stops sending on pointer-up),
@@ -103,7 +106,8 @@ signals:
     void zoomUpdate(double zoom, bool valid);
     void imageParams(int brightness, int contrast, int saturation, int sharpness);
     void commandResult(const QString &action, bool ok, int rc, const QString &message);
-    void presetCaptured(int idx, double pitch, double yaw, double zoom, int fov);
+    void presetCaptured(int idx, double pitch, double yaw, double zoom, int fov, bool aiTrack, int framing);
+    void hardwarePresetsRead(const QList<HwPresetInfo> &presets);
 
 private:
     void pollTick();
@@ -113,6 +117,8 @@ private:
     // owns the gimbal, so the caller must NOT issue a manual gimbal move.
     // CODE_REVIEW #4: never log a fake "(ok)" for a move the device will ignore.
     bool aiOwnsGimbal(const QString &action);
+    bool ensureAiDisengagedForManualMove(const QString &action);
+    void readHardwarePresets();
     void refreshZoom();
     // Gesture-friendly mode: open a one-push status window NOW (closed again by
     // onSdkStatus). Called after state-changing commands (wake/sleep/AI/preset)
