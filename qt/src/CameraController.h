@@ -52,6 +52,7 @@ class CameraController : public QObject {
     Q_PROPERTY(bool aiTracking READ aiTracking NOTIFY aiChanged)
     Q_PROPERTY(bool faceFocus READ faceFocus NOTIFY aiChanged)
     Q_PROPERTY(bool gesture READ gesture NOTIFY aiChanged)
+    Q_PROPERTY(int framing READ framing WRITE setFraming NOTIFY framingChanged)
     Q_PROPERTY(bool hdrOn READ hdrOn NOTIFY imageChanged)
     Q_PROPERTY(bool aiPending MEMBER m_aiPending NOTIFY aiChanged)
 
@@ -143,7 +144,9 @@ public:
     bool capImage() const { return true; }          // brightness/contrast/sat/sharp: SDK 0–100
     bool capGesture() const { return true; }        // aiSetGestureCtrlIndividualR (rc reported honestly)
     bool capHdr() const { return m_hdrSupport; }    // device-reported hdr_support for the current mode
-    bool capTrackingAdvanced() const { return false; }   // framing/sensitivity/zone unverified
+    bool capTrackingAdvanced() const { return capTiny3(); }
+    bool capTiny3() const { return m_enumId == 12 || m_enumId == 19; }
+    int framing() const { return m_framing; }
     QString capUnverifiedReason() const {
         return QStringLiteral("Not verified against the Tiny 3 SDK — disabled to stay honest.");
     }
@@ -163,6 +166,7 @@ public slots:
     void setGestureLowTraffic(bool on);
     void setAutoSleepIndex(int idx);
     void setMicSleepIndex(int idx);
+    void setFraming(int f);
     void resetImageDefaults();     // set brightness/contrast/saturation/sharpness to 50
 
     // user actions (forwarded to the worker)
@@ -195,6 +199,9 @@ public slots:
     void clearPreset(int idx);
     void renamePreset(int idx, const QString &name);
     void saveCurrentToNextEmpty();
+    void presetGo(int idx) { goPreset(idx); }
+    void presetSave(int idx) { savePreset(idx); }
+    void presetClear(int idx) { clearPreset(idx); }
 
 signals:
     void connStateChanged();
@@ -205,6 +212,7 @@ signals:
     void imageChanged();
     void settingsChanged();
     void presetsChanged();
+    void framingChanged();
     void logLine(const QString &kind, const QString &message);
     void commandResult(const QString &action, bool ok, const QString &message);
     void discoveryFinished(bool found);   // one-shot, used by --self-test
@@ -218,7 +226,8 @@ private slots:
     void onZoomUpdate(double zoom, bool valid);
     void onImageParams(int brightness, int contrast, int saturation, int sharpness);
     void onWorkerResult(const QString &action, bool ok, int rc, const QString &message);
-    void onPresetCaptured(int idx, double pitch, double yaw, double zoom, int fov);
+    void onPresetCaptured(int idx, double pitch, double yaw, double zoom, int fov, bool aiTrack, int framing);
+    void onHardwarePresetsRead(const QList<HwPresetInfo> &presets);
 
 private:
     double speedValue() const;   // speedMode -> gimbal reference speed
@@ -278,6 +287,7 @@ private:
 
     // Live image params (0–100), mirrored from the device on connect + on change.
     int m_brightness = 50, m_contrast = 50, m_saturation = 50, m_sharpness = 50;
+    int m_framing = 0;           // 0=Full body, 1=Upper body, 2=Close-up
     int m_fps = 0;               // current video stream fps (from status)
     int m_micSleepDevice = -1;   // device-reported mic-during-sleep (readback; -1 unknown)
     int m_autoSleepDevice = -1;  // device-reported auto-sleep seconds (readback; -1 unknown, 0 never)

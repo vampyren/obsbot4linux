@@ -14,6 +14,7 @@
 // runtime library-loading story.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -34,6 +35,8 @@ struct Options {
     bool wake = false;     // set device run state -> Run
     bool sleep = false;    // set device run state -> Sleep
     bool center = false;   // reset gimbal to zero position (safe, no loops)
+    bool gesture_probe = false; // probe gesture state and test setters
+    int gesture_listen = 0;     // listen for gesture events for N seconds
     bool enable_mdns = false;
     int wait_ms = kDefaultWaitMs;
     std::string sn;        // optional: target a specific device by SN
@@ -109,6 +112,16 @@ bool parseArgs(int argc, char **argv, Options &opt, int &exit_code) {
             opt.sleep = true;
         } else if (a == "--center") {
             opt.center = true;
+        } else if (a == "--gesture-probe") {
+            opt.gesture_probe = true;
+        } else if (a == "--gesture-listen") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --gesture-listen requires duration in seconds\n";
+                exit_code = 2;
+                return false;
+            }
+            opt.gesture_listen = std::atoi(argv[++i]);
+            if (opt.gesture_listen < 1) opt.gesture_listen = 10;
         } else if (a == "--enable-mdns") {
             opt.enable_mdns = true;
         } else if (a == "--sn") {
@@ -143,7 +156,7 @@ bool parseArgs(int argc, char **argv, Options &opt, int &exit_code) {
 
 void printDevice(const std::shared_ptr<Device> &dev, int index) {
     const ObsbotProductType type = dev->productType();
-    const bool is_tiny3 = (type == ObsbotProdTiny3);
+    const bool is_tiny3 = (type == ObsbotProdTiny3 || type == ObsbotProdTiny3Lite);
 
     std::cout << "-----------------------------------------------------\n";
     std::cout << "  index:        " << index << "\n";
@@ -167,8 +180,11 @@ void printStatus(const std::shared_ptr<Device> &dev) {
     case ObsbotProdTiny2:
     case ObsbotProdTiny3:
     case ObsbotProdTiny3Lite:
+        std::cout << "    dev_status: " << status.tiny.dev_status << "\n";
         std::cout << "    zoom_ratio: " << status.tiny.zoom_ratio << "\n";
         std::cout << "    ai_mode:    " << status.tiny.ai_mode << "\n";
+        std::cout << "    ai_sub_mode:" << status.tiny.ai_sub_mode << "\n";
+        std::cout << "    face_auto_focus: " << (int)status.tiny.face_auto_focus << "\n";
         break;
     default:
         std::cout << "    (no tiny-family status view for this product)\n";
@@ -218,7 +234,7 @@ int main(int argc, char **argv) {
     bool any_tiny3 = false;
     for (const auto &dev : dev_list) {
         printDevice(dev, index++);
-        if (dev->productType() == ObsbotProdTiny3) {
+        if (dev->productType() == ObsbotProdTiny3 || dev->productType() == ObsbotProdTiny3Lite) {
             any_tiny3 = true;
         }
     }
@@ -236,7 +252,7 @@ int main(int argc, char **argv) {
         target = dev_list.front();
     }
 
-    const bool want_command = opt.status || opt.wake || opt.sleep || opt.center;
+    const bool want_command = opt.status || opt.wake || opt.sleep || opt.center || opt.gesture_probe || (opt.gesture_listen > 0);
     if (want_command) {
         std::cout << "\nActing on device: " << target->devName()
                   << " (SN " << target->devSn() << ")\n";
@@ -244,6 +260,135 @@ int main(int argc, char **argv) {
 
     if (opt.status) {
         printStatus(target);
+    }
+
+    if (opt.gesture_probe) {
+        std::cout << "\n=== GESTURE PROBE ===\n";
+        Device::AiStatus aiStatus{};
+        int32_t rc = target->aiGetAiStatusR(&aiStatus);
+        std::cout << "aiGetAiStatusR: rc=" << rc
+                  << " gesture_target=" << aiStatus.gesture_target
+                  << " gesture_zoom=" << aiStatus.gesture_zoom
+                  << " gesture_dyn_zoom=" << aiStatus.gesture_dynamic_zoom
+                  << " gesture_zoom_factor=" << aiStatus.gesture_zoom_factor
+                  << " main_mode=" << static_cast<int>(aiStatus.main_mode)
+                  << " ai_main_mode=" << static_cast<int>(aiStatus.ai_main_mode)
+                  << " ai_track_sub_mode=" << static_cast<int>(aiStatus.ai_track_sub_mode)
+                  << "\n";
+
+        // Test individual switches
+        std::cout << "--- Testing aiSetGestureCtrlIndividualR ---\n";
+        int32_t r0 = target->aiSetGestureCtrlIndividualR(0, false);
+        std::cout << "aiSetGestureCtrlIndividualR(0, false) -> rc=" << r0 << "\n";
+
+        std::memset(&aiStatus, 0, sizeof(aiStatus));
+        rc = target->aiGetAiStatusR(&aiStatus);
+        std::cout << "AFTER INDIVIDUAL 0 FALSE -> gesture_target=" << aiStatus.gesture_target << "\n";
+
+        r0 = target->aiSetGestureCtrlIndividualR(0, true);
+        std::cout << "aiSetGestureCtrlIndividualR(0, true) -> rc=" << r0 << "\n";
+
+        std::memset(&aiStatus, 0, sizeof(aiStatus));
+        rc = target->aiGetAiStatusR(&aiStatus);
+        std::cout << "AFTER INDIVIDUAL 0 TRUE -> gesture_target=" << aiStatus.gesture_target << "\n";
+
+        // Test cameraSetGestureControlU
+        std::cout << "--- Testing cameraSetGestureControlU ---\n";
+        int32_t ru = target->cameraSetGestureControlU(true, 0, true, 200);
+        std::cout << "cameraSetGestureControlU(true, 0, true, 200) -> rc=" << ru << "\n";
+
+        // Test cameraSetAiModeU
+        std::cout << "--- Testing cameraSetAiModeU(AiWorkModeHuman) ---\n";
+        int32_t rai = target->cameraSetAiModeU(Device::AiWorkModeHuman, 0);
+        std::cout << "cameraSetAiModeU(AiWorkModeHuman, 0) -> rc=" << rai << "\n";
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        Device::CameraStatus st = target->cameraStatus();
+        std::cout << "cameraStatus().tiny.ai_mode = " << (int)st.tiny.ai_mode << "\n";
+
+        std::cout << "--- Testing cameraSetAiModeU(AiWorkModeNone) ---\n";
+        rai = target->cameraSetAiModeU(Device::AiWorkModeNone, 0);
+        std::cout << "cameraSetAiModeU(AiWorkModeNone, 0) -> rc=" << rai << "\n";
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        st = target->cameraStatus();
+        std::cout << "cameraStatus().tiny.ai_mode = " << (int)st.tiny.ai_mode << "\n";
+
+        std::memset(&aiStatus, 0, sizeof(aiStatus));
+        rc = target->aiGetAiStatusR(&aiStatus);
+        std::cout << "AFTER cameraSetGestureControlU -> gesture_target=" << aiStatus.gesture_target
+                  << " gesture_zoom=" << aiStatus.gesture_zoom
+                  << " ai_main_mode=" << static_cast<int>(aiStatus.ai_main_mode)
+                  << " ai_track_sub_mode=" << static_cast<int>(aiStatus.ai_track_sub_mode)
+                  << "\n";
+        int32_t rp = target->aiSetGestureParaR(Device::DevGestureParaTypeGesture, false);
+        std::cout << "aiSetGestureParaR(Gesture, false) -> rc=" << rp << "\n";
+
+        rp = target->aiSetGestureParaR(Device::DevGestureParaTypeTargetSelection, false);
+        std::cout << "aiSetGestureParaR(TargetSelection, false) -> rc=" << rp << "\n";
+
+        std::memset(&aiStatus, 0, sizeof(aiStatus));
+        rc = target->aiGetAiStatusR(&aiStatus);
+        std::cout << "AFTER GESTURE PARA FALSE -> gesture_target=" << aiStatus.gesture_target << "\n";
+
+        rp = target->aiSetGestureParaR(Device::DevGestureParaTypeGesture, true);
+        std::cout << "aiSetGestureParaR(Gesture, true) -> rc=" << rp << "\n";
+
+        rp = target->aiSetGestureParaR(Device::DevGestureParaTypeTargetSelection, true);
+        std::cout << "aiSetGestureParaR(TargetSelection, true) -> rc=" << rp << "\n";
+
+        std::memset(&aiStatus, 0, sizeof(aiStatus));
+        rc = target->aiGetAiStatusR(&aiStatus);
+        std::cout << "AFTER GESTURE PARA TRUE -> gesture_target=" << aiStatus.gesture_target << "\n";
+
+        std::memset(&aiStatus, 0, sizeof(aiStatus));
+        rc = target->aiGetAiStatusR(&aiStatus);
+        std::cout << "\nAFTER ENABLING -> aiGetAiStatusR: rc=" << rc
+                  << " gesture_target=" << aiStatus.gesture_target
+                  << " gesture_zoom=" << aiStatus.gesture_zoom
+                  << " gesture_dyn_zoom=" << aiStatus.gesture_dynamic_zoom
+                  << " gesture_zoom_factor=" << aiStatus.gesture_zoom_factor
+                  << " main_mode=" << static_cast<int>(aiStatus.main_mode)
+                  << " ai_main_mode=" << static_cast<int>(aiStatus.ai_main_mode)
+                  << " ai_track_sub_mode=" << static_cast<int>(aiStatus.ai_track_sub_mode)
+                  << "\n";
+        std::cout << "=== END GESTURE PROBE ===\n\n";
+    }
+
+    if (opt.gesture_listen > 0) {
+        std::cout << "\n=== GESTURE LISTEN (" << opt.gesture_listen << " seconds) ===\n";
+        target->aiSetGestureParaR(Device::DevGestureParaTypeGesture, true);
+        target->aiSetGestureParaR(Device::DevGestureParaTypeTargetSelection, true);
+        target->aiSetGestureParaR(Device::DevGestureParaTypeZoom, true);
+        target->aiSetGestureTargetSelectR(true);
+        target->aiSetGestureZoomR(true);
+        target->aiSetGestureCtrlIndividualR(0, true);
+        target->aiSetGestureCtrlIndividualR(1, true);
+
+        // Also check if status callback receives changes
+        std::atomic<int> lastAiMode{-1};
+        target->setDevStatusCallbackFunc([](void *p, const void *data) {
+            auto *lam = static_cast<std::atomic<int>*>(p);
+            const auto *st = static_cast<const Device::CameraStatus*>(data);
+            int m = st->tiny.ai_mode;
+            int prev = lam->exchange(m);
+            if (prev != m) {
+                std::cout << ">>> [STATUS CALLBACK] AI mode changed from " << prev << " to " << m
+                          << " (dev_status=" << (int)st->tiny.dev_status
+                          << ", ai_sub=" << (int)st->tiny.ai_sub_mode << ") <<<\n";
+            }
+        }, &lastAiMode);
+        target->enableDevStatusCallback(true);
+
+        std::cout << "Gestures enabled on hardware. Listening for status changes...\n"
+                  << "Try palm gesture in front of camera (1-2m distance, hand beside head).\n";
+
+        for (int s = 0; s < opt.gesture_listen; ++s) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            Device::CameraStatus st = target->cameraStatus();
+            std::cout << "[" << s+1 << "/" << opt.gesture_listen << "s] ai_mode="
+                      << (int)st.tiny.ai_mode << " run=" << (int)st.tiny.dev_status << "\n";
+        }
+        target->enableDevStatusCallback(false);
+        std::cout << "=== END GESTURE LISTEN ===\n\n";
     }
 
     // Safe command path. No movement loops, no aggressive motion.

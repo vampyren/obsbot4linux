@@ -3,11 +3,18 @@
 #include "PreviewFormats.h"
 
 #include <QClipboard>
+#include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTimer>
+
+#include <algorithm>
+#include <fcntl.h>
+#include <linux/videodev2.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 namespace {
 // Mirror of the SDK's AiWorkModeType values we use (see dev.hpp:554). Kept as
@@ -15,6 +22,31 @@ namespace {
 constexpr int kAiNone = 0;    // AiWorkModeNone
 constexpr int kAiHuman = 2;   // AiWorkModeHuman (single-person tracking)
 constexpr int kAiSwitching = 6;
+
+// Find the first V4L2 video capture node whose card name contains "OBSBOT".
+QString findObsbotCaptureDevice() {
+    QStringList nodes = QDir(QStringLiteral("/dev"))
+                            .entryList({QStringLiteral("video*")}, QDir::System | QDir::Files);
+    std::sort(nodes.begin(), nodes.end(), [](const QString &a, const QString &b) {
+        return a.mid(5).toInt() < b.mid(5).toInt();
+    });
+    for (const QString &n : nodes) {
+        const QString path = QStringLiteral("/dev/") + n;
+        const int fd = ::open(path.toLocal8Bit().constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        v4l2_capability cap{};
+        const bool ok = (::ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0);
+        ::close(fd);
+        if (!ok) continue;
+        const __u32 caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps
+                                                                     : cap.capabilities;
+        if (!(caps & V4L2_CAP_VIDEO_CAPTURE)) continue;
+        const QString card = QString::fromLatin1(reinterpret_cast<const char *>(cap.card));
+        if (card.contains(QLatin1String("OBSBOT"), Qt::CaseInsensitive))
+            return path;
+    }
+    return QString();
+}
 
 // NOTE: contains a UTF-8 degree sign — convert with fromUtf8, never fromLatin1
 // (fromLatin1 renders it as the "78Â°" mojibake Rex saw in the log).
@@ -34,13 +66,15 @@ constexpr qint64 kAiDisengageHintMs = 20000;
 } // namespace
 
 CameraController::CameraController(QObject *parent) : QObject(parent) {
+    qRegisterMetaType<QList<HwPresetInfo>>("QList<HwPresetInfo>");
     m_settings = Settings::load();
+    m_framing = std::clamp(m_settings.trackFraming, 0, 2);
     m_aiModeName = QStringLiteral("Off");
 
-    // ffplay fallback availability: ffplay present AND a /dev/video0 node exists.
+    // ffplay fallback availability: ffplay present AND an OBSBOT video capture node exists.
     // (The embedded preview has its own by-name device detection in PreviewEngine.)
     m_previewAvailable = !QStandardPaths::findExecutable("ffplay").isEmpty()
-                         && QFileInfo::exists("/dev/video0");
+                         && !findObsbotCaptureDevice().isEmpty();
 
     m_pendingTimer = new QTimer(this);
     m_pendingTimer->setSingleShot(true);
@@ -65,6 +99,7 @@ CameraController::CameraController(QObject *parent) : QObject(parent) {
     connect(m_worker, &CameraWorker::imageParams, this, &CameraController::onImageParams);
     connect(m_worker, &CameraWorker::commandResult, this, &CameraController::onWorkerResult);
     connect(m_worker, &CameraWorker::presetCaptured, this, &CameraController::onPresetCaptured);
+    connect(m_worker, &CameraWorker::hardwarePresetsRead, this, &CameraController::onHardwarePresetsRead);
 
     m_thread.start();
 }
@@ -142,6 +177,7 @@ QString CameraController::decodeAiMode(int raw) const {
 }
 
 QVariantList CameraController::presets() const {
+    const char *framingNames[] = {"Full body", "Upper body", "Close-up"};
     QVariantList out;
     for (int i = 0; i < 3; ++i) {
         const PresetData &p = m_settings.presets[i];
@@ -152,10 +188,21 @@ QVariantList CameraController::presets() const {
         m["pan"] = p.pan;
         m["tilt"] = p.tilt;
         m["zoom"] = p.zoom;
-        m["fov"] = p.fov;
-        m["summary"] = p.set ? QStringLiteral("pan %1° · tilt %2° · %3x")
-                                   .arg(p.pan, 0, 'f', 0).arg(p.tilt, 0, 'f', 0).arg(p.zoom, 0, 'f', 2)
-                             : QStringLiteral("Empty slot");
+        m["fov"] = std::clamp(p.fov, 0, 2);
+        m["aiTrack"] = p.aiTrack;
+        m["framing"] = std::clamp(p.framing, 0, 2);
+
+        const QString framingStr = (p.framing >= 0 && p.framing < 3) ? QString::fromUtf8(framingNames[p.framing]) : QStringLiteral("Full");
+        QString summary = p.set ? QStringLiteral("pan %1° · tilt %2° · %3x · %4")
+                                       .arg(p.pan, 0, 'f', 0)
+                                       .arg(p.tilt, 0, 'f', 0)
+                                       .arg(p.zoom, 0, 'f', 2)
+                                       .arg(QString::fromUtf8(kFovLabels[std::clamp(p.fov, 0, 2)]))
+                                : QStringLiteral("Empty slot");
+        if (p.set && p.aiTrack) {
+            summary += QStringLiteral(" · AI (%1)").arg(framingStr);
+        }
+        m["summary"] = summary;
         out.append(m);
     }
     return out;
@@ -331,6 +378,26 @@ void CameraController::zoomReset() {
                               Q_ARG(QString, QStringLiteral("zoom 1x")));
 }
 
+void CameraController::setFraming(int f) {
+    f = std::clamp(f, 0, 2);
+    if (m_framing == f) return;
+    m_framing = f;
+    m_settings.trackFraming = f;
+    persist();
+    emit framingChanged();
+    if (m_aiTracking) {
+        m_targetTracking = true;
+        m_targetFace = faceFocus();
+        ++m_aiInFlight;
+        m_aiPending = true;
+        m_pendingTimer->start();
+        QMetaObject::invokeMethod(m_worker, "cmdSetAi", Qt::QueuedConnection,
+                                  Q_ARG(int, kAiHuman), Q_ARG(int, m_framing),
+                                  Q_ARG(QString, QStringLiteral("ai framing %1").arg(f)));
+        emit aiChanged();
+    }
+}
+
 void CameraController::setAiTracking(bool on) {
     if (on == aiTracking()) { emit aiChanged(); return; }
     m_targetTracking = on;
@@ -339,7 +406,8 @@ void CameraController::setAiTracking(bool on) {
     m_aiPending = true;              // suppress status-push fighting until confirmed (#8)
     m_pendingTimer->start();
     QMetaObject::invokeMethod(m_worker, "cmdSetAi", Qt::QueuedConnection,
-                              Q_ARG(int, on ? kAiHuman : kAiNone), Q_ARG(int, 0),
+                              Q_ARG(int, on ? kAiHuman : kAiNone),
+                              Q_ARG(int, on ? m_framing : 0),
                               Q_ARG(QString, on ? QStringLiteral("ai track on")
                                                 : QStringLiteral("ai track off")));
     emit aiChanged();
@@ -423,7 +491,12 @@ void CameraController::launchPreview() {
     // Occupies the UVC node — conflicts with the embedded preview and with
     // browser/Meet/OBS camera use, exactly like any other capture client.
     if (!m_previewAvailable) {
-        emit logLine("warn", QStringLiteral("preview: ffplay or /dev/video0 not available"));
+        emit logLine("warn", QStringLiteral("preview: ffplay or OBSBOT video device not available"));
+        return;
+    }
+    const QString devPath = findObsbotCaptureDevice();
+    if (devPath.isEmpty()) {
+        emit logLine("warn", QStringLiteral("preview: no OBSBOT video device found"));
         return;
     }
     stopPreview();   // kill any existing preview first (also used to reload on res change)
@@ -447,7 +520,7 @@ void CameraController::launchPreview() {
         "-video_size", QStringLiteral("%1x%2").arg(pr.w).arg(pr.h),
         "-framerate", QString::number(pr.fps),
         "-window_title", QStringLiteral("OBSBOT preview (%1)").arg(QString::fromLatin1(pr.label)),
-        "/dev/video0"};
+        devPath};
     m_previewProc->start(QStringLiteral("ffplay"), args);
     emit logLine("cmd", QStringLiteral("preview: launched ffplay at %1 (external window, fallback)")
                             .arg(QString::fromLatin1(pr.label)));
@@ -481,7 +554,11 @@ void CameraController::stopPreview() {
 // ---------------------------------------------------------------------------
 void CameraController::savePreset(int idx) {
     if (idx < 0 || idx > 2) return;
-    QMetaObject::invokeMethod(m_worker, "cmdPresetCapture", Qt::QueuedConnection, Q_ARG(int, idx));
+    QMetaObject::invokeMethod(m_worker, "cmdPresetCapture", Qt::QueuedConnection,
+                              Q_ARG(int, idx),
+                              Q_ARG(int, m_settings.fovIndex),
+                              Q_ARG(bool, m_aiTracking),
+                              Q_ARG(int, m_framing));
 }
 void CameraController::goPreset(int idx) {
     if (idx < 0 || idx > 2) return;
@@ -490,18 +567,16 @@ void CameraController::goPreset(int idx) {
         emit logLine("warn", QStringLiteral("preset %1: empty — Save first").arg(idx + 1));
         return;
     }
+    m_framing = std::clamp(p.framing, 0, 2);
+    emit framingChanged();
     QMetaObject::invokeMethod(m_worker, "cmdPresetGo", Qt::QueuedConnection,
                               Q_ARG(int, idx), Q_ARG(double, p.tilt), Q_ARG(double, p.pan),
-                              Q_ARG(double, p.zoom), Q_ARG(int, p.fov), Q_ARG(double, speedValue()));
-    // The preset re-applies its SAVED FOV on the device (cmdPresetGo →
+                              Q_ARG(double, p.zoom), Q_ARG(int, p.fov),
+                              Q_ARG(bool, p.aiTrack), Q_ARG(int, p.framing),
+                              Q_ARG(double, speedValue()));
+    // The preset re-applies its SAVED FOV on the device (cmdPresetGo ->
     // cameraSetFovU) — keep the FOV selector in sync instead of silently
-    // diverging. Rex's "Wide/Med show the same" bug: the startup/wake/AI-return
-    // preset had restored the preset's FOV behind the selector's back, so the
-    // first click on the already-active FOV looked like a no-op and only the
-    // second click (a real change) visibly worked.
-    // Synced in onWorkerResult ON SUCCESS ONLY (review finding: syncing here,
-    // before knowing whether cmdPresetGo refuses — AI owns gimbal, no device —
-    // desynced AND persisted a FOV the camera never got).
+    // diverging.
     m_pendingGoFov = (p.fov >= 0 && p.fov <= 2) ? p.fov : -1;
 }
 void CameraController::clearPreset(int idx) {
@@ -509,6 +584,7 @@ void CameraController::clearPreset(int idx) {
     m_settings.presets[idx] = PresetData{};
     persist();
     emit presetsChanged();
+    QMetaObject::invokeMethod(m_worker, "cmdPresetClear", Qt::QueuedConnection, Q_ARG(int, idx));
     emit logLine("cmd", QStringLiteral("preset %1 cleared").arg(idx + 1));
 }
 void CameraController::renamePreset(int idx, const QString &name) {
@@ -744,7 +820,7 @@ void CameraController::onWorkerResult(const QString &action, bool ok, int /*rc*/
     emit commandResult(action, ok, message);
 }
 
-void CameraController::onPresetCaptured(int idx, double pitch, double yaw, double zoom, int fov) {
+void CameraController::onPresetCaptured(int idx, double pitch, double yaw, double zoom, int fov, bool aiTrack, int framing) {
     if (idx < 0 || idx > 2) return;
     PresetData &p = m_settings.presets[idx];
     const QString name = p.name.isEmpty() ? QStringLiteral("Preset %1").arg(idx + 1) : p.name;
@@ -753,9 +829,41 @@ void CameraController::onPresetCaptured(int idx, double pitch, double yaw, doubl
     p.pan = yaw;      // pan  = yaw
     p.tilt = pitch;   // tilt = pitch
     p.zoom = zoom;
-    p.fov = (fov < 0) ? m_settings.fovIndex : fov;
+    p.fov = std::clamp((fov < 0) ? m_settings.fovIndex : fov, 0, 2);
+    p.aiTrack = aiTrack;
+    p.framing = std::clamp(framing, 0, 2);
     persist();
     emit presetsChanged();
+}
+
+void CameraController::onHardwarePresetsRead(const QList<HwPresetInfo> &hwPresets) {
+    bool changed = false;
+    for (const auto &hw : hwPresets) {
+        if (hw.index < 0 || hw.index >= 3 || !hw.set) continue;
+        PresetData &local = m_settings.presets[hw.index];
+        if (!local.set) {
+            local.set = true;
+            local.name = hw.name.isEmpty() ? QStringLiteral("Preset %1").arg(hw.index + 1) : hw.name;
+            local.pan = hw.yaw;
+            local.tilt = hw.pitch;
+            local.zoom = hw.zoom;
+            local.fov = m_settings.fovIndex;
+            local.aiTrack = hw.aiTrack;
+            local.framing = std::clamp(hw.framing, 0, 2);
+            changed = true;
+        } else {
+            local.pan = hw.yaw;
+            local.tilt = hw.pitch;
+            local.zoom = hw.zoom;
+            local.aiTrack = hw.aiTrack;
+            local.framing = std::clamp(hw.framing, 0, 2);
+            changed = true;
+        }
+    }
+    if (changed) {
+        persist();
+        emit presetsChanged();
+    }
 }
 
 void CameraController::scheduleStartupPreset(const QString &why) {

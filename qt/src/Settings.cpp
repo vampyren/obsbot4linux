@@ -29,7 +29,9 @@ static QJsonObject presetToJson(const PresetData &p) {
     o["pan"] = p.pan;
     o["tilt"] = p.tilt;
     o["zoom"] = p.zoom;
-    o["fov"] = p.fov;
+    o["fov"] = std::clamp(p.fov, 0, 2);
+    o["aiTrack"] = p.aiTrack;
+    o["framing"] = std::clamp(p.framing, 0, 2);
     return o;
 }
 
@@ -40,7 +42,9 @@ static PresetData presetFromJson(const QJsonObject &o) {
     p.pan = o.value("pan").toDouble(0.0);
     p.tilt = o.value("tilt").toDouble(0.0);
     p.zoom = o.value("zoom").toDouble(1.0);
-    p.fov = o.value("fov").toInt(0);
+    p.fov = std::clamp(o.value("fov").toInt(0), 0, 2);
+    p.aiTrack = o.value("aiTrack").toBool(false);
+    p.framing = std::clamp(o.value("framing").toInt(0), 0, 2);
     return p;
 }
 

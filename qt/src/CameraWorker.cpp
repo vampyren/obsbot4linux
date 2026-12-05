@@ -173,6 +173,7 @@ void CameraWorker::bindDevice(const std::shared_ptr<Device> &d) {
     // Read real zoom + current image params once now (blocking getters, safe here).
     refreshZoom();
     cmdReadImageParams();
+    readHardwarePresets();
 }
 
 // ---------------------------------------------------------------------------
@@ -271,12 +272,79 @@ bool CameraWorker::requireDevice(const QString &action) {
 
 bool CameraWorker::aiOwnsGimbal(const QString &action) {
     if (!m_aiTracking) return false;
-    // Honest: the device keeps the gimbal under AI control, so a manual move
-    // would be ignored. Block it and say so — never log a fake success.
-    const QString msg = QStringLiteral("blocked: AI tracking owns the gimbal — turn AI off first");
-    emit commandResult(action, false, -1, msg);
-    emit logLine("warn", action + QStringLiteral(": ") + msg);
-    return true;
+    // When manual gimbal movement or preset recall is requested while AI tracking
+    // is active, automatically disengage AI tracking first per SDK requirements.
+    const bool disengaged = ensureAiDisengagedForManualMove(action);
+    if (!disengaged) {
+        const QString msg = QStringLiteral("blocked: AI tracking owns the gimbal and could not be disengaged");
+        emit commandResult(action, false, -1, msg);
+        emit logLine("warn", action + QStringLiteral(": ") + msg);
+        return true;
+    }
+    return false;
+}
+
+bool CameraWorker::ensureAiDisengagedForManualMove(const QString &action) {
+    if (!m_aiTracking) return true;
+    emit logLine("cmd", QStringLiteral("%1: disengaging AI tracking for manual gimbal move").arg(action));
+    const ObsbotProductType pType = m_dev ? m_dev->productType() : ObsbotProdTiny;
+    int rc = RM_RET_OK;
+    if (pType == ObsbotProdTiny3 || pType == ObsbotProdTiny3Lite) {
+        m_dev->aiSetEnabledR(false);
+        m_dev->aiSetTargetSelectR(false);
+        m_dev->aiSetAiAutoZoomR(false);
+        m_dev->aiSetTargetZoomTypeR(Device::DevTargetZoomTypeNormal);
+        rc = m_dev->aiSetWorkModeR(Device::AiMainModeTypeNormal, Device::AiTrackSubModeTypeHumanNormal);
+    } else {
+        rc = m_dev->cameraSetAiModeU(Device::AiWorkModeNone, 0);
+        m_dev->aiSetEnabledR(false);
+        m_dev->aiSetTargetSelectR(false);
+    }
+    const bool ok = (rc == RM_RET_OK);
+    if (ok) {
+        m_aiTracking = false;
+        m_aiOffGrace.start();
+        m_aiOnGrace.invalidate();
+        emit statusUpdate(1, 0, 0.0, false);
+        emit commandResult(QStringLiteral("ai mode"), true, rc, QStringLiteral("disengaged for manual gimbal move"));
+        emit logLine("ok", QStringLiteral("AI tracking disengaged for manual gimbal move"));
+    } else {
+        emit logLine("warn", QStringLiteral("failed to disengage AI tracking rc=%1").arg(rc));
+    }
+    return ok;
+}
+
+void CameraWorker::readHardwarePresets() {
+    if (!m_dev) return;
+    Device::DevDataArray ids{};
+    if (m_dev->aiGetGimbalPresetListR(&ids) != RM_RET_OK) return;
+
+    QList<HwPresetInfo> list;
+    for (int i = 0; i < ids.len; ++i) {
+        const int id = ids.data_int32[i];
+        if (id >= 0 && id < 3) {
+            Device::PresetPosInfo info{};
+            if (m_dev->aiGetGimbalPresetInfoWithIdR(&info, id) == RM_RET_OK) {
+                HwPresetInfo p;
+                p.index = id;
+                p.set = true;
+                p.pitch = info.pitch;
+                p.yaw = info.yaw;
+                p.zoom = info.zoom;
+                p.name = QString::fromUtf8(info.name, info.name_len);
+
+                Device::PresetsAction act{};
+                if (m_dev->aiGetPresetsActionR(act, id) == RM_RET_OK) {
+                    p.aiTrack = (act.ai_track_type == 11 || (act.ai_track_type >= 0 && act.auto_frame > 0));
+                    p.framing = (act.auto_frame >= 1 && act.auto_frame <= 3) ? (act.auto_frame - 1) : 0;
+                }
+                list.append(p);
+            }
+        }
+    }
+    if (!list.isEmpty()) {
+        emit hardwarePresetsRead(list);
+    }
 }
 
 void CameraWorker::refreshZoom() {
@@ -415,8 +483,45 @@ void CameraWorker::cmdSetFov(int fovType, const QString &label) {
 void CameraWorker::cmdSetAi(int mode, int subMode, const QString &action) {
     if (!requireDevice(action)) return;
     emit logLine("cmd", QStringLiteral("→ %1").arg(action));
-    // For Human tracking, subMode is the AiSubModeType framing (Normal/Upper/Close-up).
-    const int rc = m_dev->cameraSetAiModeU(static_cast<Device::AiWorkModeType>(mode), subMode);
+    int rc = RM_RET_OK;
+    const ObsbotProductType pType = m_dev->productType();
+    if (pType == ObsbotProdTiny3 || pType == ObsbotProdTiny3Lite) {
+        if (mode == Device::AiWorkModeNone) {
+            m_dev->aiSetEnabledR(false);
+            m_dev->aiSetTargetSelectR(false);
+            m_dev->aiSetAiAutoZoomR(false);
+            m_dev->aiSetTargetZoomTypeR(Device::DevTargetZoomTypeNormal);
+            rc = m_dev->aiSetWorkModeR(Device::AiMainModeTypeNormal, Device::AiTrackSubModeTypeHumanNormal);
+        } else {
+            m_dev->aiSetEnabledR(true);
+            Device::AiTrackSubModeType s = Device::AiTrackSubModeTypeHumanNormal;
+            Device::DevTargetZoomType zType = Device::DevTargetZoomTypeFullBody;
+            if (subMode == 0) {
+                s = Device::AiTrackSubModeTypeHumanNormal;
+                zType = Device::DevTargetZoomTypeFullBody;
+            } else if (subMode == 1) {
+                s = Device::AiTrackSubModeTypeHumanHalfBody;
+                zType = Device::DevTargetZoomTypeHalfBody;
+            } else if (subMode == 2) {
+                s = Device::AiTrackSubModeTypeHumanCloseUp;
+                zType = Device::DevTargetZoomTypeCloseUp;
+            }
+            rc = m_dev->aiSetWorkModeR(Device::AiMainModeTypeTrack, s);
+            m_dev->aiSetAiAutoZoomR(true);
+            const int rc_zoom = m_dev->aiSetTargetZoomTypeR(zType);
+            if (rc == RM_RET_OK || rc_zoom == RM_RET_OK) {
+                rc = RM_RET_OK;
+            }
+        }
+    } else {
+        rc = m_dev->cameraSetAiModeU(static_cast<Device::AiWorkModeType>(mode), subMode);
+        if (mode == Device::AiWorkModeNone) {
+            m_dev->aiSetEnabledR(false);
+            m_dev->aiSetTargetSelectR(false);
+        } else {
+            m_dev->aiSetEnabledR(true);
+        }
+    }
     const bool ok = (rc == RM_RET_OK);
     if (ok) {
         m_aiTracking = (mode != Device::AiWorkModeNone);   // optimistic; status push confirms
@@ -591,7 +696,7 @@ void CameraWorker::cmdReadImageParams() {
     emit imageParams(b, c, s, sh);
 }
 
-void CameraWorker::cmdPresetCapture(int idx) {
+void CameraWorker::cmdPresetCapture(int idx, int fov, bool aiTrack, int framing) {
     const QString a = QStringLiteral("preset %1 save").arg(idx + 1);
     if (!requireDevice(a)) return;
     emit logLine("cmd", QStringLiteral("→ %1").arg(a));
@@ -603,27 +708,77 @@ void CameraWorker::cmdPresetCapture(int idx) {
     }
     float z = 1.0f;
     m_dev->cameraGetZoomAbsoluteR(z);   // best-effort; falls back to 1.0
-    // fov = -1 → CameraController fills in its current FOV index.
-    emit presetCaptured(idx, xyz[1], xyz[2], z, -1);
+
+    // Save to hardware on-device memory as well (0-indexed)
+    Device::PresetPosInfo info{};
+    info.id = idx;
+    info.pitch = xyz[1];
+    info.yaw = xyz[2];
+    info.zoom = z;
+    info.roll = 0.0f;
+    const QString presetName = QStringLiteral("Preset %1").arg(idx + 1);
+    const QByteArray utf8Name = presetName.toUtf8();
+    info.name_len = qMin(static_cast<int>(utf8Name.size()), 63);
+    qstrncpy(info.name, utf8Name.constData(), sizeof(info.name));
+
+    int hwRc = m_dev->aiAddGimbalPresetR(&info);
+    if (hwRc != RM_RET_OK) {
+        hwRc = m_dev->aiUpdGimbalPresetR(&info, true);
+    }
+
+    Device::PresetsAction act{};
+    if (aiTrack) {
+        act.ai_track_type = 11; // Tiny 3 single tracking
+        act.auto_frame = static_cast<int8_t>(framing + 1);
+    } else {
+        act.ai_track_type = -1;
+        act.auto_frame = 0;
+    }
+    m_dev->aiSetPresetsActionR(act, idx);
+
+    if (hwRc == RM_RET_OK) {
+        emit logLine("ok", QStringLiteral("preset %1: saved to camera hardware memory").arg(idx + 1));
+    } else {
+        emit logLine("sys", QStringLiteral("preset %1: hardware save rc=%2").arg(idx + 1).arg(hwRc));
+    }
+
+    emit presetCaptured(idx, xyz[1], xyz[2], z, fov, aiTrack, framing);
     emit commandResult(a, true, 0, QStringLiteral("captured pitch %1, yaw %2, %3x")
                                        .arg(xyz[1], 0, 'f', 1).arg(xyz[2], 0, 'f', 1).arg(z, 0, 'f', 2));
     emit logLine("ok", a + QStringLiteral(": captured"));
 }
 
-void CameraWorker::cmdPresetGo(int idx, double pitch, double yaw, double zoom, int fov, double speed) {
+void CameraWorker::cmdPresetClear(int idx) {
+    const QString a = QStringLiteral("preset %1 clear").arg(idx + 1);
+    if (!requireDevice(a)) return;
+    emit logLine("cmd", QStringLiteral("→ %1").arg(a));
+    const int rc = m_dev->aiDelGimbalPresetR(idx);
+    emit logLine(rc == RM_RET_OK ? "ok" : "warn",
+                 QStringLiteral("preset %1: cleared from camera hardware memory rc=%2").arg(idx + 1).arg(rc));
+}
+
+void CameraWorker::cmdPresetGo(int idx, double pitch, double yaw, double zoom, int fov, bool aiTrack, int framing, double speed) {
     const QString a = QStringLiteral("preset %1 go").arg(idx + 1);
     if (!requireDevice(a)) return;
-    if (aiOwnsGimbal(a)) return;                 // CODE_REVIEW #4
+    if (m_aiTracking) {
+        ensureAiDisengagedForManualMove(a);
+    }
     emit logLine("cmd", QStringLiteral("→ %1").arg(a));
     const float np = clampf(static_cast<float>(pitch), kPitchMin, kPitchMax);
     const float ny = clampf(static_cast<float>(yaw), kYawMin, kYawMax);
     const int rc = m_dev->gimbalSetSpeedPositionR(0.0f, np, ny, 0.0f,
                                                   static_cast<float>(speed), static_cast<float>(speed));
-    if (fov >= Device::FovType86 && fov <= Device::FovType65)   // never cast junk into the enum
+    if (fov >= 0 && fov <= 2)
         m_dev->cameraSetFovU(static_cast<Device::FovType>(fov));
     const float tz = clampf(static_cast<float>(zoom), 1.0f, 2.0f);
     m_dev->cameraSetZoomAbsoluteR(tz);
     refreshZoom();
+
+    // Re-engage AI tracking with requested framing target if requested
+    if (aiTrack) {
+        cmdSetAi(Device::AiWorkModeHuman, framing, QStringLiteral("preset %1 AI engage").arg(idx + 1));
+    }
+
     const bool ok = (rc == RM_RET_OK);
     emit commandResult(a, ok, rc,
                        QStringLiteral("pitch %1, yaw %2, %3x").arg(np, 0, 'f', 1).arg(ny, 0, 'f', 1).arg(tz, 0, 'f', 2));
